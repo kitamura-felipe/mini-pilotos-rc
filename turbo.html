@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Mini Pilotos RC Turbo</title>
+<!-- Para abrir sem barras como app da Tela de Início, quando o arquivo é hospedado direto num endereço https -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RC Turbo">
+<meta name="theme-color" content="#2c6a2a">
+<meta name="claude:search" content="Jogo de corrida visto de cima com carrinhos de controle remoto em pixel art, com itens no estilo kart: caixas surpresa, pilha turbo, bolinha de gude, óleo, bolha, ímã e interferência. O jogador vira inclinando o celular e corre contra o computador ou com até quatro pessoas na mesma sala. Top-down retro RC kart racer with power-ups.">
+<style>
+/* Plano: tela cheia, canvas pixelado ao fundo, HUD e botões em DOM por cima. Tudo em um arquivo, sem dependências. */
+:root{--ink:#10131c;--paper:#fff7d6;--gold:#ffd23f;--red:#e5483a;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#2c6a2a;color:var(--paper);font:700 14px/1.2 ui-monospace,Menlo,Consolas,"Courier New",monospace;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+button{font:inherit;color:inherit;border:0;margin:0;padding:0;background:none;touch-action:none}
+.px{image-rendering:pixelated;image-rendering:crisp-edges}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#stage{position:fixed;left:0;top:0;overflow:hidden;transform-origin:0 0;transform:translateZ(0)}
+body.rot{--sat:env(safe-area-inset-right,0px);--sar:env(safe-area-inset-bottom,0px);--sab:env(safe-area-inset-left,0px);--sal:env(safe-area-inset-top,0px)}
+</style>
+<div id="stage">
+
+<style>
+#game{position:fixed;left:0;top:0;display:block}
+</style>
+<canvas id="game" class="px"></canvas>
+
+<style>
+#hud{position:fixed;left:calc(8px + var(--sal));top:calc(8px + var(--sat));display:flex;flex-direction:column;gap:4px;pointer-events:none}
+.chip{background:rgba(16,19,28,.78);border:2px solid var(--ink);box-shadow:0 2px 0 rgba(0,0,0,.35);padding:4px 7px;font-size:13px;letter-spacing:.5px;white-space:nowrap}
+.chip b{color:var(--gold)}
+#mini{position:fixed;right:calc(8px + var(--sar));top:calc(8px + var(--sat));width:112px;height:88px;border:2px solid var(--ink);background:rgba(16,19,28,.6);pointer-events:none}
+#mute{position:fixed;right:calc(8px + var(--sar));top:calc(104px + var(--sat));width:36px;height:30px;background:rgba(16,19,28,.78);border:2px solid var(--ink);font-size:15px}
+#full{position:fixed;right:calc(48px + var(--sar));top:calc(104px + var(--sat));width:36px;height:30px;background:rgba(16,19,28,.78);border:2px solid var(--ink);font-size:15px}
+#steerbar{position:fixed;left:50%;top:calc(10px + var(--sat));width:90px;height:8px;margin-left:-45px;background:rgba(16,19,28,.7);border:2px solid var(--ink);pointer-events:none}
+#steerbar i{position:absolute;top:0;left:50%;width:8px;height:100%;margin-left:-4px;background:var(--gold)}
+#toast{position:fixed;left:50%;top:calc(112px + var(--sat));transform:translateX(-50%);max-width:86vw;text-align:center;background:var(--ink);border:2px solid var(--gold);padding:7px 10px;font-size:13px;pointer-events:none}
+body.wide #toast{top:auto;bottom:calc(12px + var(--sab));max-width:46%}
+#big{position:fixed;left:0;right:0;top:30%;text-align:center;font-size:84px;color:var(--gold);text-shadow:4px 4px 0 var(--ink),-2px -2px 0 var(--ink),2px -2px 0 var(--ink),-2px 2px 0 var(--ink);pointer-events:none}
+</style>
+<div id="hud" class="hidden">
+  <div class="chip">VOLTA <b id="lap">1/3</b></div>
+  <div class="chip">POS <b id="pos">4º/4</b></div>
+  <div class="chip" id="time">0:00.0</div>
+</div>
+<canvas id="mini" class="px hidden" width="56" height="44"></canvas>
+<button id="mute" class="hidden" aria-label="Som">♪</button>
+<button id="full" class="hidden" aria-label="Tela cheia">⛶</button>
+<div id="steerbar" class="hidden"><i id="steerdot"></i></div>
+<div id="tags"></div>
+<div id="toast" class="hidden"></div>
+<div id="big" class="hidden"></div>
+
+<style>
+.pad{position:fixed;display:flex;align-items:center;justify-content:center;border:3px solid var(--ink);box-shadow:0 5px 0 rgba(0,0,0,.45);font-size:13px;letter-spacing:1px;opacity:.9}
+.pad.on{transform:translateY(4px);box-shadow:0 1px 0 rgba(0,0,0,.45);filter:brightness(1.25)}
+#gas{right:calc(10px + var(--sar));bottom:calc(14px + var(--sab));width:108px;height:108px;border-radius:22px;background:#2fae4e;color:#fff;font-size:15px;flex-direction:column;gap:2px}
+#gas span{font-size:30px;line-height:1}
+#brk{left:calc(10px + var(--sal));bottom:calc(14px + var(--sab));width:74px;height:74px;border-radius:16px;background:var(--red);color:#fff}
+#lft,#rgt{bottom:calc(14px + var(--sab));width:78px;height:78px;border-radius:16px;background:#3d63c9;color:#fff;font-size:30px}
+#lft{left:calc(10px + var(--sal))}
+#rgt{left:calc(98px + var(--sal))}
+#use{right:calc(14px + var(--sar));bottom:calc(136px + var(--sab));width:100px;height:66px;border-radius:14px;background:#7a3fc9;color:#fff;flex-direction:column;gap:1px;font-size:10px;line-height:1.1;text-align:center}
+#use canvas{width:36px;height:36px}
+#use.empty{background:#3a4258;opacity:.55}
+#use.empty canvas{visibility:hidden}
+body.btnsteer #brk{bottom:calc(104px + var(--sab));width:64px;height:54px}
+</style>
+<button id="gas" class="pad hidden" aria-label="Acelerar"><span>▲</span>ACELERA</button>
+<button id="brk" class="pad hidden" aria-label="Freio e ré">RÉ</button>
+<button id="use" class="pad hidden empty" aria-label="Usar item"><canvas class="px" width="12" height="12"></canvas><span id="useName">SEM ITEM</span></button>
+<button id="lft" class="pad hidden" aria-label="Esquerda">◀</button>
+<button id="rgt" class="pad hidden" aria-label="Direita">▶</button>
+
+<style>
+#menu,#end{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,20,14,.72);padding:calc(12px + var(--sat)) 14px calc(12px + var(--sab));overflow:auto}
+.card{width:100%;max-width:380px;background:var(--ink);border:3px solid var(--gold);box-shadow:6px 6px 0 rgba(0,0,0,.5);padding:16px 14px;text-align:center}
+.card h1{margin:0 0 2px;font-size:30px;letter-spacing:2px;color:var(--gold);text-shadow:3px 3px 0 var(--red)}
+.card .sub{font-size:12px;opacity:.8;margin-bottom:12px}
+.card h2{font-size:12px;letter-spacing:2px;margin:12px 0 6px;color:#9fd6ff}
+#cars{display:flex;gap:6px;justify-content:center}
+#cars button{flex:1;max-width:80px;padding:6px 2px 4px;border:2px solid #3a4258;background:#1b2130;font-size:10px}
+#cars button.sel{border-color:var(--gold);background:#2a3350}
+#cars canvas{width:48px;height:72px;display:block;margin:0 auto 3px}
+.seg{display:flex;border:2px solid #3a4258}
+.seg button{flex:1;padding:9px 4px;font-size:12px;background:#1b2130}
+.seg button.sel{background:var(--gold);color:var(--ink)}
+.how{font-size:12px;font-weight:400;line-height:1.45;text-align:left;margin:12px 2px 0;opacity:.92}
+.how b{color:var(--gold)}
+.go{display:block;width:100%;margin-top:14px;padding:14px;background:#2fae4e;color:#fff;font-size:20px;letter-spacing:3px;border:3px solid #fff;box-shadow:0 5px 0 #17642a}
+.go:active{transform:translateY(4px);box-shadow:0 1px 0 #17642a}
+body.wide .card{max-width:680px;display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:center;padding:12px 14px}
+body.wide .card h1{font-size:22px}
+body.wide .card .sub{display:none}
+body.wide .card h2{margin:8px 0 4px}
+body.wide #cars canvas{width:34px;height:51px}
+body.wide #nick{margin-bottom:4px;padding:4px 8px}
+#menu,#end{align-items:flex-start;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+#menu .card,#end .card{margin:auto}
+body.wide .card>div>h2:first-child{margin-top:0}
+body.wide #end .card{display:block;max-width:420px}
+body.wide .how{margin-top:8px}
+body.wide .go{margin-top:10px;padding:11px}
+body.notouch .touchonly{display:none}
+#cars button.taken{opacity:.28}
+#lobby{margin-top:8px;padding:6px 8px;border:2px solid #3a4258;background:#1b2130;font-size:11px;font-weight:400;text-align:left;line-height:1.5}
+#lobby b{display:block;color:#9fd6ff;letter-spacing:1px}
+#lobby i{display:inline-block;width:8px;height:8px;margin-right:6px}
+#lobby .me{color:var(--gold)}
+#lobby .inv{display:block;width:100%;padding:7px 4px;margin-bottom:4px;background:#3d63c9;color:#fff;font-weight:700;font-size:11px;letter-spacing:1px;border:2px solid #fff}
+.go.wait{background:#3a4258;box-shadow:0 5px 0 #1b2130;border-color:#8a93ab;font-size:14px;letter-spacing:1px}
+#nick{display:block;width:100%;margin:0 0 8px;padding:7px 8px;background:#1b2130;border:2px solid #3a4258;color:var(--paper);font:700 16px ui-monospace,Menlo,Consolas,monospace;text-align:center;letter-spacing:1px;border-radius:0;-webkit-user-select:text;user-select:text;touch-action:manipulation;outline:none}
+#nick:focus{border-color:var(--gold)}
+#nick::placeholder{color:#7d869c}
+.tag{--c:#fff;position:fixed;left:0;top:0;padding:1px 5px 2px;background:var(--ink);border:2px solid var(--c);color:#fff;font-size:11px;line-height:1.1;letter-spacing:.5px;white-space:nowrap;pointer-events:none;will-change:transform}
+.tag::after{content:'';position:absolute;left:50%;top:100%;margin-left:-4px;margin-top:2px;border:4px solid transparent;border-top-color:var(--c);border-bottom-width:0}
+#rank{list-style:none;margin:10px 0 0;padding:0;text-align:left;font-size:14px}
+#rank li{padding:5px 8px;border-bottom:1px dashed #3a4258;display:flex;justify-content:space-between}
+#rank li.me{color:var(--gold)}
+</style>
+<div id="menu">
+  <div class="card">
+    <div>
+      <h1>MINI PILOTOS RC <span style="color:#7fe7ff">TURBO</span></h1>
+      <div class="sub">3 voltas · 3 adversários · nível fácil</div>
+      <input id="nick" type="text" maxlength="12" placeholder="SEU NOME" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Seu nome">
+      <h2>ESCOLHA SEU CARRINHO</h2>
+      <div id="cars"></div>
+      <div id="lobby" class="hidden"></div>
+      <h2 class="touchonly">SENSIBILIDADE DA INCLINAÇÃO</h2>
+      <div class="seg touchonly" id="sens"><button>BAIXA</button><button>MÉDIA</button><button>ALTA</button></div>
+    </div>
+    <div>
+      <h2 class="touchonly">COMO SEGURAR O CELULAR</h2>
+      <div class="seg touchonly"><button id="hLand">DEITADO</button><button id="hPort">EM PÉ</button></div>
+      <h2>DIREÇÃO</h2>
+      <div class="seg"><button id="mTilt" class="sel">INCLINAR</button><button id="mBtn">SETAS NA TELA</button></div>
+      <div class="how">
+        Celular <b>nivelado</b>: o carro segue reto. <b>Incline</b> para virar o bico do carro e fazer a curva. <b>ACELERA</b> no polegar direito; <b>RÉ</b> freia.<br>
+        Pegue as <b>caixas ?</b> e toque em <b>USAR</b>. Caixa vermelha e óleo atrapalham.
+      </div>
+      <button id="start" class="go">LARGAR!</button>
+    </div>
+  </div>
+</div>
+<div id="end" class="hidden">
+  <div class="card">
+    <h1 id="endTitle">CHEGADA!</h1>
+    <div class="sub" id="endSub"></div>
+    <ol id="rank"></ol>
+    <button id="again" class="go">CORRER DE NOVO</button>
+  </div>
+</div>
+</div>
+
+<script>
+'use strict';
+/* ============================================================
+   MINI PILOTOS RC — tudo neste arquivo, sem dependências.
+   Unidades: 1 unidade de mundo = 1 pixel do jogo.
+   ============================================================ */
+const W = 2000, H = 1560;      // tamanho do mundo
+const HW = 28;                 // meia largura da pista
+const STEP = 4;                // distância entre amostras da pista
+const LAPS = 3;
+const MAXV = 165, ACC = 150, BRAKE = 260, TURN = 3.3;
+const $ = id => document.getElementById(id);
+
+let seed = 20261225;
+function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const wrapA = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+
+/* ---------------- PISTA ---------------- */
+// Pontos de controle (circuito fechado em 8). O ponto (900,750) aparece duas vezes:
+// na primeira passagem a pista vai por baixo, na segunda passa por cima, no viaduto.
+const CP = [[300,950],[300,600],[360,340],[560,230],[740,330],[900,750],[1080,1130],[1300,1300],[1560,1240],
+            [1660,1000],[1650,780],[1640,540],[1500,330],[1260,320],[900,750],[700,1150],[540,1330],[360,1280],[290,1120]];
+const T = [];        // amostras: {x,y,tx,ty,nx,ny,h,curv,deck,elev,i}
+const cpIdx = [];
+(function buildTrack() {
+  const n = CP.length, dense = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = CP[(i - 1 + n) % n], p1 = CP[i], p2 = CP[(i + 1) % n], p3 = CP[(i + 2) % n];
+    for (let k = 0; k < 80; k++) {
+      const t = k / 80, t2 = t * t, t3 = t2 * t;
+      const f = j => 0.5 * ((2 * p1[j]) + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3);
+      dense.push({ x: f(0), y: f(1), u: i + t });
+    }
+  }
+  dense.push({ x: dense[0].x, y: dense[0].y, u: n });
+  let acc = 0, next = 0;
+  for (let i = 0; i < dense.length - 1; i++) {
+    const a = dense[i], b = dense[i + 1], d = Math.hypot(b.x - a.x, b.y - a.y);
+    while (next <= acc + d) {
+      const t = (next - acc) / d;
+      T.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, u: a.u + (b.u - a.u) * t });
+      next += STEP;
+    }
+    acc += d;
+  }
+  const N = T.length;
+  for (let c = 0; c < n; c++) cpIdx[c] = T.findIndex(s => s.u >= c);
+  for (let i = 0; i < N; i++) {
+    const a = T[(i - 1 + N) % N], b = T[(i + 1) % N], s = T[i];
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    s.tx = (b.x - a.x) / d; s.ty = (b.y - a.y) / d; s.nx = -s.ty; s.ny = s.tx; s.i = i;
+  }
+  for (let i = 0; i < N; i++) {
+    const a = T[(i - 3 + N) % N], b = T[(i + 3) % N];
+    T[i].curv = wrapA(Math.atan2(b.ty, b.tx) - Math.atan2(a.ty, a.tx)) / (6 * STEP);
+  }
+})();
+const N = T.length;
+const circ = (a, b) => { const d = Math.abs(a - b) % N; return Math.min(d, N - d); };
+const I_OVER = cpIdx[14];                                   // centro do viaduto
+const I_LAKE = cpIdx[10];                                   // centro da ponte do lago
+const I_HILL = Math.round((cpIdx[2] + cpIdx[3]) / 2);       // topo do morro
+const DECK_HALF = 20;                                       // vão livre do viaduto (em amostras)
+(function heights() {
+  const bump = (i, c, plateau, ramp, peak) => {
+    const d = circ(i, c) * STEP;
+    if (d <= plateau) return peak;
+    if (d >= plateau + ramp) return 0;
+    const s = 1 - (d - plateau) / ramp; return peak * s * s * (3 - 2 * s);
+  };
+  for (const s of T) {
+    s.h = Math.max(bump(s.i, I_OVER, 90, 230, 1), bump(s.i, I_LAKE, 150, 70, 0.45), bump(s.i, I_HILL, 40, 150, 0.7));
+    s.elev = s.h >= 0.1;
+    s.deck = circ(s.i, I_OVER) <= DECK_HALF;
+  }
+})();
+const ELEV = T.filter(s => s.elev && !s.deck);              // trechos elevados com barranco (sólidos por fora)
+
+/* ---------------- LAGOS ---------------- */
+const LAKES = [
+  { x: 1700, y: 780, rx: 190, ry: 115, p: 0.6 },   // lago da ponte
+  { x: 570,  y: 760, rx: 105, ry: 140, p: 2.1 },
+  { x: 1320, y: 820, rx: 110, ry: 90,  p: 3.3 },
+  { x: 1440, y: 1450, rx: 125, ry: 58, p: 4.0 },
+  { x: 1010, y: 125, rx: 140, ry: 58,  p: 1.3 }
+];
+function lakeNorm(l, x, y) {
+  const dx = (x - l.x) / l.rx, dy = (y - l.y) / l.ry, th = Math.atan2(dy, dx);
+  return Math.hypot(dx, dy) / (1 + 0.10 * Math.sin(3 * th + l.p) + 0.06 * Math.sin(5 * th + 2 * l.p));
+}
+function inLake(x, y, s) { for (const l of LAKES) if (lakeNorm(l, x, y) < s) return true; return false; }
+
+function nearestTrack(x, y, onlyGround) {
+  let best = -1, bd = 1e12;
+  for (let i = 0; i < N; i += 2) {
+    const s = T[i]; if (onlyGround && s.elev) continue;
+    const d = (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y);
+    if (d < bd) { bd = d; best = i; }
+  }
+  return { i: best, d: Math.sqrt(bd) };
+}
+
+/* ---------------- CENÁRIO (pré-renderizado) ---------------- */
+const ground = document.createElement('canvas'); ground.width = W; ground.height = H;
+const DECK_O = { x: Math.round(T[I_OVER].x) - 170, y: Math.round(T[I_OVER].y) - 170, s: 340 };
+const deck = document.createElement('canvas'); deck.width = deck.height = DECK_O.s;
+const TREES = [], HOUSES = [], SPARK = [];
+
+function disc(g, cx, cy, r, col) {
+  g.fillStyle = col; cx = Math.round(cx); cy = Math.round(cy);
+  for (let dy = -r; dy <= r; dy++) { const w = Math.floor(Math.sqrt(r * r - dy * dy) + 0.3); g.fillRect(cx - w, cy + dy, 2 * w + 1, 1); }
+}
+function mix(a, b, t) { return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',') + ')'; }
+function strokeRun(g, from, to, width, color, cap, dash, ox, oy) {
+  g.beginPath();
+  for (let k = from; k <= to; k++) { const s = T[((k % N) + N) % N]; if (k === from) g.moveTo(s.x + (ox || 0), s.y + (oy || 0)); else g.lineTo(s.x + (ox || 0), s.y + (oy || 0)); }
+  g.lineWidth = width; g.strokeStyle = color; g.lineCap = cap || 'butt'; g.lineJoin = 'round'; g.setLineDash(dash || []); g.stroke(); g.setLineDash([]);
+}
+function seg(g, i, width, color, ox, oy) {
+  const a = T[i], b = T[(i + 1) % N];
+  g.beginPath(); g.moveTo(a.x + (ox || 0), a.y + (oy || 0)); g.lineTo(b.x + (ox || 0), b.y + (oy || 0));
+  g.lineWidth = width; g.strokeStyle = color; g.lineCap = 'round'; g.stroke();
+}
+
+(function buildWorld() {
+  const g = ground.getContext('2d');
+  // grama
+  g.fillStyle = '#4f9a3c'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#55a141';
+  for (let y = 0; y < H; y += 40) for (let x = (y / 40 % 2) * 40; x < W; x += 80) g.fillRect(x, y, 40, 40);
+  for (let k = 0; k < 26000; k++) {
+    g.fillStyle = k % 3 ? '#458a36' : '#66b24c';
+    g.fillRect(Math.floor(rnd() * W), Math.floor(rnd() * H), 2, 1 + (k & 1));
+  }
+  for (let k = 0; k < 900; k++) {
+    const x = Math.floor(rnd() * W), y = Math.floor(rnd() * H);
+    g.fillStyle = ['#fff3a8', '#ffffff', '#ff9ab0', '#ffd23f'][k & 3]; g.fillRect(x, y, 1, 1);
+    g.fillStyle = '#3c7d30'; g.fillRect(x, y + 1, 1, 1);
+  }
+  // lagos (pixel a pixel, com margem de areia)
+  for (const l of LAKES) {
+    const x0 = Math.max(0, Math.floor(l.x - l.rx * 1.32)), y0 = Math.max(0, Math.floor(l.y - l.ry * 1.32));
+    const w = Math.min(W - x0, Math.ceil(l.rx * 2.64)), h = Math.min(H - y0, Math.ceil(l.ry * 2.64));
+    const im = g.getImageData(x0, y0, w, h), d = im.data;
+    for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+      const r = lakeNorm(l, x0 + px, y0 + py); if (r >= 1.1) continue;
+      const dit = ((px + py) & 1) * 0.025, hs = ((px >> 2) * 73856093 ^ (py >> 1) * 19349663) >>> 0;
+      let c;
+      if (r > 1.06 - dit) c = [196, 178, 112];
+      else if (r > 1.0) c = [222, 205, 142];
+      else if (r > 0.95 + dit) c = [150, 214, 240];
+      else if (r > 0.62 + dit * 3) c = hs % 29 === 0 ? [110, 180, 232] : [63, 143, 208];
+      else c = hs % 31 === 0 ? [80, 150, 215] : [47, 120, 189];
+      const o = (py * w + px) * 4; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+    }
+    g.putImageData(im, x0, y0);
+    for (let k = 0; k < 40; k++) {
+      const x = l.x + (rnd() * 2 - 1) * l.rx, y = l.y + (rnd() * 2 - 1) * l.ry;
+      if (lakeNorm(l, x, y) < 0.85) SPARK.push({ x: Math.round(x), y: Math.round(y), p: rnd() * 6.28 });
+    }
+    for (let k = 0; k < 7; k++) {            // vitórias-régias
+      const x = l.x + (rnd() * 2 - 1) * l.rx, y = l.y + (rnd() * 2 - 1) * l.ry;
+      if (lakeNorm(l, x, y) < 0.8 && nearestTrack(x, y).d > HW + 16) { disc(g, x, y, 2, '#2f8a3a'); g.fillStyle = '#7fd06a'; g.fillRect(Math.round(x) - 1, Math.round(y) - 1, 1, 1); }
+    }
+  }
+  // sombra e pilares da ponte sobre a água
+  for (let i = 0; i < N; i++) if (T[i].elev && inLake(T[i].x, T[i].y, 1.02)) seg(g, i, 2 * HW + 6, 'rgba(14,50,96,.45)', 6, 8);
+  for (let i = 0; i < N; i += 9) { const s = T[i]; if (s.elev && inLake(s.x, s.y, 1.0)) for (const sd of [-1, 1]) { g.fillStyle = '#6b6f7a'; g.fillRect(Math.round(s.x + s.nx * sd * (HW + 5)) - 3, Math.round(s.y + s.ny * sd * (HW + 5)) - 3, 7, 7); g.fillStyle = '#9da2ad'; g.fillRect(Math.round(s.x + s.nx * sd * (HW + 5)) - 3, Math.round(s.y + s.ny * sd * (HW + 5)) - 3, 6, 2); } }
+  // barrancos dos trechos elevados
+  const onLand = s => s.elev && !inLake(s.x, s.y, 1.04);
+  for (let i = 0; i < N; i++) if (onLand(T[i])) seg(g, i, 2 * HW + 10 + 30 * T[i].h, '#2f6a2a', 3, 4);
+  for (let i = 0; i < N; i++) if (onLand(T[i])) seg(g, i, 2 * HW + 10 + 30 * T[i].h, '#7cc05c', -2, -2);
+  for (let i = 0; i < N; i++) if (onLand(T[i])) seg(g, i, 2 * HW + 8 + 26 * T[i].h, '#4a8f38');
+  // acostamento de terra
+  for (let i = 0; i < N; i++) if (!T[i].elev) seg(g, i, 2 * HW + 10, '#a99960');
+  for (let i = 0; i < N; i++) if (!T[i].elev) seg(g, i, 2 * HW + 6, '#bfae72');
+  // zebras nas curvas
+  for (let i = 0; i < N; i++) {
+    const s = T[i]; if (s.elev || Math.abs(s.curv) < 0.0052) continue;
+    const a = s, b = T[(i + 1) % N];
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineCap = 'butt'; g.lineWidth = 2 * HW + 8;
+    g.strokeStyle = (Math.floor(i / 3) & 1) ? '#e23b32' : '#f4f1ea'; g.stroke();
+  }
+  // guard-rail nos trechos elevados
+  for (let i = 0; i < N; i++) if (T[i].elev) seg(g, i, 2 * HW + 8, '#3a3d47');
+  for (let i = 0; i < N; i++) if (T[i].elev) seg(g, i, 2 * HW + 6, (Math.floor(i / 2) & 1) ? '#c9ccd4' : '#eceef2');
+  // asfalto: borda branca + cinza (mais claro quanto mais alto)
+  strokeRun(g, 0, N, 2 * HW, '#ecece6', 'round');
+  for (let i = 0; i < N; i++) seg(g, i, 2 * HW - 4, mix([96, 98, 106], [128, 130, 140], T[i].h));
+  for (let k = 0; k < 9000; k++) {
+    const s = T[Math.floor(rnd() * N)], o = (rnd() * 2 - 1) * (HW - 4);
+    g.fillStyle = k & 1 ? 'rgba(0,0,0,.13)' : 'rgba(255,255,255,.10)';
+    g.fillRect(Math.round(s.x + s.nx * o), Math.round(s.y + s.ny * o), 1 + (k % 3 === 0), 1);
+  }
+  strokeRun(g, 0, N, 2, '#ecd44c', 'butt', [10, 14]);
+  // setas de subida pintadas nas rampas
+  for (let i = 0; i < N; i += 10) {
+    const s = T[i], dh = T[(i + 3) % N].h - T[(i - 3 + N) % N].h;
+    if (Math.abs(dh) < 0.02) continue;
+    g.save(); g.translate(s.x, s.y); g.rotate(Math.atan2(s.ty, s.tx) + (dh < 0 ? Math.PI : 0));
+    g.fillStyle = 'rgba(255,255,255,.5)';
+    for (const o of [-14, 14]) for (let k = 0; k < 4; k++) { g.fillRect(-k + 2, o - k - 1, 2, 1); g.fillRect(-k + 2, o + k, 2, 1); }
+    g.restore();
+  }
+  // linha de largada xadrez + marcas do grid
+  { const s = T[0]; g.save(); g.translate(s.x, s.y); g.rotate(Math.atan2(s.ty, s.tx));
+    for (let r = 0; r < 2; r++) for (let k = -HW + 2; k < HW - 2; k += 4) { g.fillStyle = (((k + HW) / 4 + r) & 1) ? '#16171c' : '#f7f7f2'; g.fillRect(r * 4 - 4, k, 4, 4); }
+    g.fillStyle = 'rgba(255,255,255,.75)';
+    for (const [bx, by] of [[-28, -11], [-28, 11], [-60, -11], [-60, 11]]) { g.fillRect(bx, by - 9, 2, 18); g.fillRect(bx - 6, by - 9, 6, 2); g.fillRect(bx - 6, by + 7, 6, 2); }
+    g.restore(); }
+  // sombra do viaduto sobre a pista de baixo
+  strokeRun(g, I_OVER - DECK_HALF, I_OVER + DECK_HALF, 2 * HW + 10, 'rgba(0,0,0,.36)', 'butt', null, 6, 8);
+
+  // tabuleiro do viaduto (camada de cima)
+  const u = deck.getContext('2d'); u.translate(-DECK_O.x, -DECK_O.y);
+  const A = I_OVER - DECK_HALF - 1, B = I_OVER + DECK_HALF + 1;
+  strokeRun(u, A, B, 2 * HW + 12, '#2b2d36', 'butt');
+  strokeRun(u, A, B, 2 * HW + 9, '#d6d8de', 'butt');
+  strokeRun(u, A, B, 2 * HW + 9, '#a9adb8', 'butt', [3, 9]);
+  strokeRun(u, A, B, 2 * HW, '#ecece6', 'butt');
+  strokeRun(u, A, B, 2 * HW - 4, mix([96, 98, 106], [128, 130, 140], 1), 'butt');
+  strokeRun(u, A, B, 2, '#ecd44c', 'butt', [10, 14]);
+
+  // casas
+  const ROOFS = [['#c4523f', '#96392c'], ['#4a79bd', '#345a92'], ['#96643f', '#6f4729'], ['#d09542', '#a3702a'], ['#7b8190', '#5a5f6c'], ['#9b5fb0', '#734285']];
+  let tries = 0;
+  while (HOUSES.length < 30 && tries++ < 6000) {
+    const w = 44 + Math.floor(rnd() * 20), rh = 26 + Math.floor(rnd() * 12), wh = 9, x = 50 + Math.floor(rnd() * (W - 160)), y = 50 + Math.floor(rnd() * (H - 150));
+    const cx = x + w / 2, cy = y + (rh + wh) / 2, nt = nearestTrack(cx, cy);
+    if (nt.d < HW + 62 + 30 * T[nt.i].h || nt.d > 250) continue;
+    if (inLake(x - 12, y - 12, 1.2) || inLake(x + w + 12, y - 12, 1.2) || inLake(x - 12, y + rh + wh + 12, 1.2) || inLake(x + w + 12, y + rh + wh + 12, 1.2) || inLake(cx, cy, 1.2)) continue;
+    if (HOUSES.some(o => x < o.x + o.w + 26 && x + w + 26 > o.x && y < o.y + o.h + 26 && y + rh + wh + 26 > o.y)) continue;
+    HOUSES.push({ x, y, w, h: rh + wh });
+    const [c1, c2] = ROOFS[HOUSES.length % ROOFS.length];
+    g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(x + 5, y + 6, w, rh + wh);
+    g.fillStyle = '#efe3c4'; g.fillRect(x, y + rh, w, wh);                       // parede da frente
+    g.fillStyle = '#cdbf9c'; g.fillRect(x, y + rh + wh - 2, w, 2);
+    const dx = x + 8 + Math.floor(rnd() * (w - 22));
+    g.fillStyle = '#6b4423'; g.fillRect(dx, y + rh + 2, 6, wh - 2);
+    g.fillStyle = '#f2d16b'; g.fillRect(dx + 4, y + rh + 5, 1, 1);
+    for (let wx = x + 4; wx < x + w - 7; wx += 11) if (Math.abs(wx - dx) > 8) { g.fillStyle = '#31506e'; g.fillRect(wx, y + rh + 2, 6, 5); g.fillStyle = '#a7dcff'; g.fillRect(wx + 1, y + rh + 3, 4, 3); }
+    g.fillStyle = c1; g.fillRect(x - 1, y, w + 2, rh);                           // telhado
+    g.fillStyle = c2; g.fillRect(x - 1, y + Math.floor(rh / 2), w + 2, rh - Math.floor(rh / 2));
+    g.fillStyle = 'rgba(0,0,0,.14)'; for (let ty = y + 3; ty < y + rh; ty += 4) g.fillRect(x - 1, ty, w + 2, 1);
+    g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(x - 1, y + Math.floor(rh / 2) - 1, w + 2, 1);
+    g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(x - 1, y, w + 2, 1);
+    g.fillStyle = '#5a3a30'; g.fillRect(x + w - 13, y + 4, 6, 6); g.fillStyle = '#231a18'; g.fillRect(x + w - 12, y + 5, 4, 4);
+    g.strokeStyle = '#1f2029'; g.lineWidth = 1; g.strokeRect(x - 1.5, y - .5, w + 3, rh + wh + 1);
+    g.fillStyle = '#c9b98a'; g.fillRect(dx, y + rh + wh, 6, 7);                  // caminho da porta
+  }
+  // árvores
+  function tree(x, y, r, kind, solid) {
+    if (solid) TREES.push({ x, y, r: r * 0.62 });
+    disc(g, x + 3, y + 4, r, 'rgba(0,0,0,.25)');
+    const pal = kind === 1 ? ['#174f2b', '#1f6a37', '#2c8546', '#49a05a'] : kind === 2 ? ['#2a6b22', '#3f8f2f', '#62b043', '#9fd46a'] : ['#1f6b2e', '#2f8a3a', '#4fae4c', '#86d472'];
+    disc(g, x, y, r, pal[0]); disc(g, x - 1, y - 1, r - 2, pal[1]); disc(g, x - 2, y - 3, Math.max(1, r - 5), pal[2]);
+    g.fillStyle = pal[3]; g.fillRect(Math.round(x) - 3, Math.round(y) - 5, 2, 1); g.fillRect(Math.round(x) - 5, Math.round(y) - 3, 1, 2);
+    if (kind === 1) { g.fillStyle = pal[0]; g.fillRect(Math.round(x), Math.round(y), 1, 1); }
+    if (kind === 2) { g.fillStyle = '#e5483a'; for (let k = 0; k < 4; k++) g.fillRect(Math.round(x + (rnd() * 2 - 1) * (r - 3)), Math.round(y + (rnd() * 2 - 1) * (r - 3)), 2, 2); }
+  }
+  tries = 0; let placed = 0;
+  while (placed < 430 && tries++ < 9000) {
+    const r = 8 + Math.floor(rnd() * 7), x = 40 + rnd() * (W - 80), y = 40 + rnd() * (H - 80);
+    const nt = nearestTrack(x, y); if (nt.d < HW + 24 + r + 22 * T[nt.i].h) continue;
+    if (inLake(x, y, 1.16 + r / 300)) continue;
+    if (HOUSES.some(o => x > o.x - r - 8 && x < o.x + o.w + r + 8 && y > o.y - r - 8 && y < o.y + o.h + r + 14)) continue;
+    if (TREES.some(t => Math.hypot(t.x - x, t.y - y) < t.r / 0.62 + r - 5)) continue;
+    tree(x, y, r, rnd() < 0.3 ? 1 : rnd() < 0.15 ? 2 : 0, true); placed++;
+  }
+  for (let x = 6; x < W; x += 19) { tree(x + rnd() * 6, 10 + rnd() * 14, 11 + Math.floor(rnd() * 4), 1, false); tree(x + rnd() * 6, H - 12 - rnd() * 14, 11 + Math.floor(rnd() * 4), 1, false); }
+  for (let y = 30; y < H - 30; y += 19) { tree(10 + rnd() * 14, y + rnd() * 6, 11 + Math.floor(rnd() * 4), 1, false); tree(W - 12 - rnd() * 14, y + rnd() * 6, 11 + Math.floor(rnd() * 4), 1, false); }
+})();
+
+/* ---------------- CARRINHOS (pixel art 16x24, apontando para cima) ---------------- */
+function sprite(draw, B, D, L) {
+  const c = document.createElement('canvas'); c.width = 16; c.height = 24;
+  const g = c.getContext('2d'), r = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  draw(r, B, D, L); return c;
+}
+const TY = '#17181d', TG = '#4b4e58', GL = '#a7dcff', GD = '#3d6f99';
+function wheel(r, x, y, w, h) { r(x, y, w, h, TY); for (let k = 1; k < h; k += 2) r(x, y + k, w, 1, '#2c2e36'); r(x, y, 1, h, TG); }
+const MODELS = [
+  { name: 'BUGGY', col: ['#e5483a', '#9c2a22', '#ff8a73'], draw(r, B, D, L) {
+      wheel(r, 0, 3, 3, 5); wheel(r, 13, 3, 3, 5); wheel(r, 0, 16, 3, 6); wheel(r, 13, 16, 3, 6);
+      r(3, 5, 10, 1, '#555'); r(3, 18, 10, 1, '#555');
+      r(6, 0, 4, 2, B); r(5, 2, 6, 3, B); r(4, 5, 8, 13, B); r(5, 18, 6, 3, B);
+      r(4, 5, 1, 13, L); r(6, 0, 1, 5, L); r(11, 5, 1, 13, D); r(5, 3, 6, 1, '#fff');
+      r(5, 9, 6, 6, '#20232c'); r(5, 8, 6, 2, GL); r(7, 11, 2, 2, '#fff'); r(7, 12, 2, 1, '#ddd');
+      r(5, 15, 6, 1, '#888'); r(2, 21, 12, 2, D); r(2, 21, 12, 1, L); r(6, 0, 1, 1, '#ffe'); r(9, 0, 1, 1, '#ffe'); r(10, 16, 1, 2, '#ddd'); } },
+  { name: 'MONSTRO', col: ['#3d7be0', '#234c96', '#86b4ff'], draw(r, B, D, L) {
+      wheel(r, 0, 1, 4, 8); wheel(r, 12, 1, 4, 8); wheel(r, 0, 15, 4, 8); wheel(r, 12, 15, 4, 8);
+      r(3, 2, 10, 20, D); r(4, 2, 8, 20, B); r(4, 3, 8, 5, L); r(5, 4, 6, 3, B); r(7, 3, 2, 5, '#fff');
+      r(4, 8, 8, 3, GL); r(4, 8, 8, 1, GD); r(4, 11, 8, 4, B); r(5, 12, 6, 2, L);
+      r(4, 15, 8, 6, D); r(5, 16, 6, 4, '#20232c'); r(5, 16, 6, 1, '#3a3d48');
+      r(3, 1, 10, 1, '#d6d8de'); r(3, 22, 10, 1, '#d6d8de'); r(4, 1, 2, 1, '#ffe'); r(10, 1, 2, 1, '#ffe'); r(4, 22, 2, 1, '#f33'); r(10, 22, 2, 1, '#f33'); } },
+  { name: 'RALLY', col: ['#f2c230', '#a67d12', '#ffe58a'], draw(r, B, D, L) {
+      wheel(r, 1, 4, 2, 4); wheel(r, 13, 4, 2, 4); wheel(r, 1, 16, 2, 4); wheel(r, 13, 16, 2, 4);
+      r(4, 1, 8, 1, B); r(3, 2, 10, 20, B); r(3, 2, 1, 20, L); r(12, 2, 1, 20, D);
+      r(7, 1, 2, 21, '#fff'); r(6, 1, 1, 21, '#2a2c35');
+      r(4, 7, 8, 3, GL); r(4, 7, 8, 1, GD); r(4, 10, 8, 5, B); r(7, 10, 2, 5, '#fff'); r(6, 10, 1, 5, '#2a2c35'); r(4, 15, 8, 2, GD);
+      r(3, 21, 10, 1, D); r(2, 22, 12, 1, '#20232c'); r(3, 2, 2, 1, '#ffe'); r(11, 2, 2, 1, '#ffe'); r(3, 20, 2, 1, '#f33'); r(11, 20, 2, 1, '#f33');
+      r(4, 3, 1, 1, '#fff'); r(11, 3, 1, 1, '#fff'); } },
+  { name: 'FÓRMULA', col: ['#2fb870', '#17703f', '#8af0b8'], draw(r, B, D, L) {
+      r(2, 1, 12, 2, D); r(2, 1, 12, 1, '#fff'); r(7, 2, 2, 6, B); r(7, 2, 1, 6, L);
+      wheel(r, 1, 4, 3, 5); wheel(r, 12, 4, 3, 5); wheel(r, 0, 15, 4, 6); wheel(r, 12, 15, 4, 6);
+      r(4, 6, 8, 1, '#555'); r(4, 18, 8, 1, '#555');
+      r(6, 7, 4, 13, B); r(4, 11, 8, 6, B); r(4, 11, 1, 6, L); r(11, 11, 1, 6, D); r(5, 12, 1, 4, '#fff'); r(10, 12, 1, 4, '#fff');
+      r(7, 9, 2, 4, '#20232c'); r(7, 10, 2, 2, '#ffd23f'); r(7, 14, 2, 5, D);
+      r(2, 21, 12, 2, D); r(2, 21, 12, 1, L); r(2, 20, 1, 3, '#fff'); r(13, 20, 1, 3, '#fff'); } }
+];
+MODELS.forEach(m => m.sprite = sprite(m.draw, ...m.col));
+
+/* ---------------- ESTADO ---------------- */
+const cv = $('game'), ctx = cv.getContext('2d');
+let S = 2, vw = 200, vh = 400, rot = false, holdMode = 'land';
+try { holdMode = localStorage.getItem('mprc-hold') || 'land'; } catch (e) {}
+const isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
+function resize() {
+  const dpr = window.devicePixelRatio || 1, iw = window.innerWidth, ih = window.innerHeight;
+  // "Deitado" com a tela em retrato (rotação travada): o jogo gira 90° sozinho.
+  rot = isTouch && holdMode === 'land' && ih > iw;
+  const w = rot ? ih : iw, h = rot ? iw : ih, st = $('stage');
+  st.style.width = w + 'px'; st.style.height = h + 'px';
+  st.style.transform = rot ? 'rotate(90deg) translateY(-100%)' : 'translateZ(0)';
+  document.body.classList.toggle('rot', rot); document.body.classList.toggle('wide', w > h * 1.2);
+  const k = Math.max(1, Math.round(Math.min(w, h) * dpr / (w > h ? 300 : 232))); S = k / dpr;
+  vw = Math.ceil(w / S); vh = Math.ceil(h / S); cv.width = vw; cv.height = vh;
+  cv.style.width = vw * S + 'px'; cv.style.height = vh * S + 'px'; ctx.imageSmoothingEnabled = false;
+}
+addEventListener('resize', resize); resize();
+
+let state = 'menu', cars = [], player = null, parts = [], playerModel = 0;
+let countT = 0, raceT = 0, splashT = 0, simT = 0, noTiltT = 0;
+const input = { gas: false, brk: false, left: false, right: false };
+const SENS = [1, 1.4, 2];       // graus de carro por grau de celular: baixa, média, alta
+const MAXOFF = 60;             // ângulo máximo do carro em relação à direção em que ele anda, em graus
+const TILT_GRIP = 3.6;         // quão rápido a trajetória acompanha o bico do carro (1/s)
+let sens = 1;
+try { const v = +localStorage.getItem('mprc-sens2'); if (v >= 0 && v <= 2 && localStorage.getItem('mprc-sens2') !== null) sens = v; } catch (e) {}
+let steerMode = 'tilt', tilt = 0, tiltSeen = false, tiltBlocked = false, steerSm = 0;
+
+function newCar(model, slot, isAI, k) {
+  const ti = (N - 7 - (slot >> 1) * 8) % N, s = T[ti], lane = (slot & 1) ? 11 : -11;
+  return { x: s.x + s.nx * lane, y: s.y + s.ny * lane, a: Math.atan2(s.ty, s.tx), vx: 0, vy: 0, ti, lat: 11, elev: false, hv: 0,
+    gx: s.x + s.nx * lane, gy: s.y + s.ny * lane, ga: Math.atan2(s.ty, s.tx), gti: ti,
+    cp: 0, model, ai: isAI, cpu: isAI, ctrl: isAI ? 'ai' : 'local', key: null, snap: null, snapT: 0,
+    lane: isAI ? [-9, 8, 0][k] : 0, maxV: isAI ? MAXV * [0.66, 0.71, 0.76][k] : MAXV,
+    item: null, useT: 0, boostT: 0, spinT: 0, slowT: 0, shieldT: 0, magT: 0, immT: 0, magOn: false, fx: 0,
+    finished: false, finT: 0, stuck: 0, sink: 0, name: isAI ? MODELS[model].name : 'VOCÊ' };
+}
+// Monta o grid: carros do computador na frente, humanos atrás. humans = [[peer ou null, modelo], ...]
+function buildRace(aiModels, humans) {
+  cars = []; parts = []; player = null; let slot = 0;
+  aiModels.forEach((m, k) => { const c = newCar(m, slot++, true, k); if (net.multi) { c.name += ' (CPU)'; if (!net.host) { c.ctrl = 'net'; c.ai = false; } } c.key = k; cars.push(c); });
+  humans.forEach(([peer, m], k) => {
+    const mine = peer === null || peer === net.me, c = newCar(m, slot++, false, 0);
+    c.key = peer; c.slotN = k; if (mine) { player = c; c.name = myName || 'VOCÊ'; } else { c.ctrl = 'net'; c.name = peerName(peer, k); }
+    cars.push(c);
+  });
+  raceT = 0; countT = 3.6; state = 'count'; steerSm = 0; resetItems();
+}
+function resetRace() { buildRace([0, 1, 2, 3].filter(m => m !== playerModel), [[null, playerModel]]); }
+
+/* ---------------- MULTIJOGADOR (sala do artefato) ----------------
+   Quem entrou primeiro é o anfitrião: ele dá a largada, define quem corre e simula os carros do computador.
+   Cada celular simula o próprio carro e publica a posição; os outros carros são desenhados a partir do que chega.
+   Tudo viaja pela "presença" da sala, que qualquer participante pode enviar. Sem sala, o jogo é de um jogador. */
+const net = { off: 0, t0: 0, startAt: 0, want: null, viaLink: false, t0: 0, p2p: null, link: '', room: null, me: null, list: [], host: false, hostR: null, multi: false, racing: false, ready: false,
+              joinT: Date.now(), first: true, raceId: 0, ro: null, aiM: null, r: null, tick: 0 };
+let myName = ''; try { myName = localStorage.getItem('mprc-name') || ''; } catch (e) {}
+const cleanName = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12).toUpperCase();
+myName = cleanName(myName);
+const peerName = (peer, k) => { const q = net.list.find(x => x.peer === peer); return (q && cleanName(q.presence.nm)) || 'JOGADOR ' + (k + 1); };
+const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
+function pub(patch) { if (net.room) try { const q = net.room.presence(patch); if (q && q.catch) q.catch(() => {}); } catch (e) {} }
+function inRace(r) { return !!r && (r.ph === 'count' || r.ph === 'race'); }
+function onRoom() {
+  let ps = [];
+  try { ps = net.room ? net.room.peers().filter(q => q.kind === 'viewer' && q.presence && typeof q.presence.j === 'number') : []; } catch (e) {}
+  const me = ps.find(q => q.isMe && q.sameTab);
+  if (me && net.first) {                 // quem chega com gente já na sala entra no fim da fila, mesmo com relógio adiantado
+    net.first = false; const mx = Math.max(0, ...ps.filter(q => q !== me).map(q => q.presence.j));
+    if (mx >= net.joinT) { net.joinT = mx + 1; pub({ j: net.joinT }); return; }
+  }
+  const ord = q => typeof q.seq === 'number' ? q.seq : q.presence.j;      // fora do Claude a ordem de chegada vem da própria sala
+  ps = ps.slice().sort((a, b) => ord(a) - ord(b) || (a.peer < b.peer ? -1 : 1));
+  net.list = ps; net.me = me ? me.peer : null;
+  const hostPeer = ps.find(q => inRace(q.presence.r)) || ps[0] || null, wasHost = net.host;
+  net.host = !!me && hostPeer === me;
+  net.hostR = hostPeer && !net.host ? (hostPeer.presence.r || null) : null;
+  syncClock(hostPeer, ps, me);
+  if (me && state === 'menu') {          // carro repetido: fica com quem está na frente da fila
+    const mine = ps.indexOf(me), clash = ps.some((q, k) => k < mine && q.presence.car === playerModel);
+    if (clash) { const free = [0, 1, 2, 3].find(m => !ps.some(q => q !== me && q.presence.car === m)); if (free != null) pickCar(free); }
+  }
+  if (net.host && !wasHost) {
+    if (net.racing && state !== 'menu') { for (const c of cars) if (c.cpu && c.ctrl === 'net') { c.ctrl = 'ai'; c.ai = true; } net.t0 = net.startAt; net.r = hostR(state === 'count' ? 'count' : 'race'); }
+    else net.r = { id: net.raceId, ph: 'lobby' };
+    pub({ r: net.r });
+  }
+  if (net.host && me && net.racing && state !== 'menu') admitLate(ps.filter(q => q !== me));
+  if (net.host && me && state === 'menu' && net.ready && !net.racing) { const ot = ps.filter(q => q !== me); if (ot.filter(inLobby).slice(0, 3).every(q => q.presence.rdy)) launch(ot); }
+  if (!net.host && me) {
+    const r = net.hostR;
+    if (r && inRace(r) && r.id !== net.raceId && state === 'menu' && net.ready && Array.isArray(r.ro) && r.ro.some(e => e[0] === net.me)) joinRace(r);
+    else if (r && inRace(r) && r.id === net.raceId && net.racing) syncRoster(r);
+    else if (r && r.ph === 'lobby' && net.racing && r.id === net.raceId) toLobby();
+  }
+  if (state === 'menu') drawLobby();
+}
+function freeCars() { return (net.aiM || []).filter(m => { const c = cars.find(x => x.cpu && x.model === m); return c && !c.finished; }); }
+function hostR(ph, ho) { return { id: net.raceId, ph, t0: net.t0, ro: net.ro, ai: net.aiM, fr: freeCars(), ho: ho || (net.r && net.r.ho) || {} }; }
+function toHuman(c, peer, k) { c.cpu = false; c.ai = false; c.ctrl = 'net'; c.key = peer; c.slotN = k; c.snap = null; c.name = peerName(peer, k); }
+function admitLate(others) {             // anfitrião: quem chega no meio assume o carro do computador que escolheu, de onde ele estiver
+  for (const q of others) {
+    const w = q.presence.want;
+    if (!w || w.id !== net.raceId || net.ro.length >= 4 || net.ro.some(e => e[0] === q.peer)) continue;     // vale também para quem caiu e voltou
+    const c = cars.find(x => x.cpu && x.model === w.car); if (!c || c.finished) continue;
+    const ho = Object.assign({}, net.r && net.r.ho, { [q.peer]: { s: pack(c), t: r1(raceT) } });
+    net.ro = net.ro.concat([[q.peer, c.model]]); net.aiM = net.aiM.filter(m => m !== c.model); net.multi = true;
+    toHuman(c, q.peer, net.ro.length - 1);
+    net.r = hostR(net.r ? net.r.ph : 'race', ho); pub({ r: net.r });
+  }
+}
+function toCpu(c) { c.cpu = true; c.key = null; c.snap = null; c.lost = 0; c.lane = 0; c.maxV = MAXV * 0.72; c.name = MODELS[c.model].name + ' (CPU)'; c.ai = net.host; c.ctrl = net.host ? 'ai' : 'net'; }
+function dropLost() {                    // anfitrião: quem sumiu por mais de 10 s devolve o carro ao computador (e pode pedir de volta)
+  let ch = false; const now = performance.now();
+  for (const c of cars) if (!c.cpu && c.ctrl === 'net' && c.lost && now - c.lost > 10000) { const k = c.key; toCpu(c); net.ro = net.ro.filter(e => e[0] !== k); net.aiM = net.aiM.concat([c.model]); ch = true; }
+  if (ch) { net.multi = net.ro.length > 1; net.r = hostR(net.r ? net.r.ph : 'race'); pub({ r: net.r }); }
+}
+function syncRoster(r) {                 // todos seguem a lista do anfitrião: quem é gente, quem é computador
+  if (!Array.isArray(r.ro)) return;
+  const hm = {}; r.ro.forEach(([peer, m], k) => { hm[m] = [peer, k]; });
+  for (const c of cars) {
+    const h = hm[c.model];
+    if (c === player) { if (!h || h[0] !== net.me) { if (!net.want && !c.finished) { net.want = { id: r.id, car: c.model }; pub({ want: net.want }); } } else if (net.want) { net.want = null; pub({ want: null }); } continue; }
+    if (h && h[0] !== net.me) { if (c.cpu || c.key !== h[0]) toHuman(c, h[0], h[1]); }
+    else if (!h && !c.cpu) toCpu(c);
+  }
+  net.ro = r.ro; net.aiM = r.ai || []; net.multi = net.ro.length > 1;
+}
+function startHostRace(others) {         // anfitrião: corre quem está pronto (até 4); o computador completa o grid
+  const used = [playerModel], ro = [[net.me, playerModel]];
+  for (const q of others) { const m = q.presence.car; if (q.presence.rdy && ro.length < 4 && [0, 1, 2, 3].includes(m) && !used.includes(m)) { ro.push([q.peer, m]); used.push(m); } }
+  net.raceId = Date.now(); net.ro = ro; net.aiM = [0, 1, 2, 3].filter(m => !used.includes(m)); net.multi = ro.length > 1; net.racing = true;
+  buildRace(net.aiM, ro);
+  net.t0 = net.startAt = Date.now() + 4600;       // instante da luz verde, no relógio do anfitrião
+  net.r = hostR('count', {}); pub({ r: net.r, st: 'count', pt: Date.now() });
+}
+/* Relógio comum: cada convidado mede a diferença entre o relógio dele e o do anfitrião (ida e volta, como NTP),
+   para a largada e o cronômetro acontecerem no mesmo instante real em todos os celulares. */
+const sync = { host: null, lastPt: 0, lastPg: 0, sent: {}, two: [], one: [], rx: {} };
+function syncClock(hostPeer, ps, me) {
+  if (!hostPeer || !me) return;
+  if (hostPeer === me) {                 // anfitrião: anota quando recebeu o "ping" de cada um
+    net.off = 0;
+    for (const q of ps) if (q !== me && typeof q.presence.pg === 'number' && (!sync.rx[q.peer] || sync.rx[q.peer][0] !== q.presence.pg)) sync.rx[q.peer] = [q.presence.pg, Date.now()];
+    for (const k in sync.rx) if (!ps.some(q => q.peer === k)) delete sync.rx[k];
+    return;
+  }
+  if (sync.host !== hostPeer.peer) { sync.host = hostPeer.peer; sync.lastPt = 0; sync.two = []; sync.one = []; }
+  const hp = hostPeer.presence; if (typeof hp.pt !== 'number' || hp.pt === sync.lastPt) return;
+  sync.lastPt = hp.pt; const t4 = Date.now();
+  sync.one.push(hp.pt - t4); if (sync.one.length > 12) sync.one.shift();
+  const e = hp.po && hp.po[me.peer];
+  if (e && sync.sent[e[0]] && e[0] !== sync.lastPg) {
+    sync.lastPg = e[0]; const rtt = (t4 - e[0]) - (hp.pt - e[1]);
+    if (rtt >= 0 && rtt < 5000) { sync.two.push({ rtt, off: ((e[1] - e[0]) + (hp.pt - t4)) / 2 }); if (sync.two.length > 12) sync.two.shift(); }
+  }
+  // melhor medida = a de menor ida e volta; sem ela, usa a de mão única (erra só pelo atraso de um trecho)
+  net.off = sync.two.length ? sync.two.reduce((a, b) => b.rtt < a.rtt ? b : a).off : Math.max(...sync.one);
+  if (net.racing && net.t0 && state === 'count') net.startAt = net.t0 - net.off;
+}
+setInterval(() => {
+  if (!net.room || !net.me) return;
+  if (net.host) pub({ po: Object.assign({}, sync.rx), pt: Date.now() });
+  else { const t = Date.now(); sync.sent[t] = 1; const ks = Object.keys(sync.sent); if (ks.length > 20) delete sync.sent[ks[0]]; pub({ pg: t }); }
+}, 1000);
+const inLobby = q => !q.presence.st || q.presence.st === 'menu';
+function launch(others) { $('menu').classList.add('hidden'); $('end').classList.add('hidden'); musStep = 0; startHostRace(others); showPads(true); }
+function joinRace(r) {
+  net.raceId = r.id; net.ro = r.ro; net.aiM = r.ai || []; net.multi = r.ro.length > 1; net.racing = true;
+  $('menu').classList.add('hidden'); $('end').classList.add('hidden');
+  musStep = 0; buildRace(net.aiM, net.ro); showPads(true);
+  net.t0 = +r.t0 || 0; net.startAt = net.t0 ? net.t0 - net.off : Date.now() + 3000;
+  net.want = null; pub({ want: null });
+  if (r.ph === 'race') {                 // entrou com a corrida andando: sem contagem, e no lugar em que o carro estava
+    state = 'race'; countT = 0; noTiltT = 0; $('big').classList.add('hidden');
+    const h = r.ho && r.ho[net.me], c = player;
+    if (h && Array.isArray(h.s) && c) { const v = h.s; c.x = v[0]; c.y = v[1]; c.a = v[2]; c.vx = v[3]; c.vy = v[4]; c.hv = v[5]; c.cp = v[6]; c.ti = v[7]; c.elev = !!v[8]; }
+  }
+}
+function toLobby() {
+  state = 'menu'; net.racing = false; net.multi = false; cars = []; player = null; parts = [];
+  $('end').classList.add('hidden'); $('big').classList.add('hidden'); $('menu').classList.remove('hidden'); showPads(false);
+  net.want = null; net.ready = false; pub({ st: 'menu', p: null, a: null, want: null, rdy: false }); drawLobby();   // para a próxima corrida todos confirmam de novo
+}
+function pack(c) { return [r1(c.x), r1(c.y), r2(c.a), r1(c.vx), r1(c.vy), r2(c.hv), c.cp, c.ti, c.elev ? 1 : 0, c.finished ? 1 : 0, r1(c.finT), r2(c.sink), c.fx | 0]; }
+function netPush() {                     // ~20 vezes por segundo, só durante a corrida
+  if (!net.room || !net.racing || !player || ++net.tick % 3) return;
+  const q = { st: state, p: pack(player), ev: evOut.slice(), eid: net.raceId };
+  if (net.host) { q.a = {}; for (const c of cars) if (c.cpu) q.a[c.model] = pack(c); }
+  pub(q);
+}
+function netPull() {                     // lê o que os outros publicaram
+  if (!net.room || !net.racing) return;
+  let ps; try { ps = net.room.peers(); } catch (e) { return; }
+  const by = {}; let hostP = null; for (const q of ps) { by[q.peer] = q; if (q.presence && inRace(q.presence.r)) hostP = hostP || q; }
+  for (const q of ps) {                   // acontecimentos dos outros: caixa pega, óleo solto, bolinha atirada…
+    const pr = q.presence; if (q.peer === net.me || !pr || pr.eid !== net.raceId || !Array.isArray(pr.ev)) continue;
+    for (const e of pr.ev) if (e && e.i > (evSeen[q.peer] || 0)) { evSeen[q.peer] = e.i; applyEv(e); }
+  }
+  for (const c of cars) {
+    if (c.ctrl !== 'net') continue;
+    let sn = null;
+    if (c.cpu) sn = hostP && hostP.presence.a ? hostP.presence.a[c.model] : null;
+    else { const q = by[c.key]; if (!q) { c.lost = c.lost || performance.now(); continue; } c.lost = 0; sn = q.presence.p; }
+    if (sn && sn !== c.snap) { c.snap = sn; c.snapT = performance.now(); }
+  }
+}
+function netStep(c, dt) {                // carro remoto: segue a última posição recebida, adiantada pela velocidade
+  const sn = c.snap; if (!sn) return;
+  const age = Math.min(0.3, (performance.now() - c.snapT) / 1000), tx = sn[0] + sn[3] * age, ty = sn[1] + sn[4] * age, k = Math.min(1, dt * 14);
+  if (Math.hypot(tx - c.x, ty - c.y) > 120) { c.x = tx; c.y = ty; c.a = sn[2]; } else { c.x += (tx - c.x) * k; c.y += (ty - c.y) * k; c.a += wrapA(sn[2] - c.a) * k; }
+  c.vx = sn[3]; c.vy = sn[4]; c.speed = Math.hypot(sn[3], sn[4]); c.hv = sn[5]; c.cp = sn[6]; c.ti = sn[7]; c.elev = !!sn[8]; c.finished = !!sn[9]; c.finT = sn[10]; c.sink = sn[11] || 0; c.fx = sn[12] | 0;
+}
+function leadHuman() { let b = null, bs = -1; for (const c of cars) if (!c.cpu) { const v = score(c); if (v > bs) { bs = v; b = c; } } return b; }
+/* Sala fora do Claude: sem login e sem ligação direta entre celulares. O link leva um código (#sala-xxxxxx) e todos
+   que o abrem publicam o próprio estado num "quadro de avisos" público (broker MQTT por WebSocket seguro) e leem o dos
+   outros. Não há ponto de encontro para disputar nem redes que bloqueiem: basta o celular ter internet.
+   Usa dois brokers ao mesmo tempo, para um cobrir o outro. Nada do que passa ali é sensível (posição de carrinhos).
+   Expõe a mesma interface da sala do Claude (presence / peers / onPeers), então o resto do jogo não muda. */
+const PROTO = 'k1';                // versões diferentes do jogo não se misturam na mesma sala
+const BROKERS = window.__MQ || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+function mqttRoom(code) {
+  const uid = 'u' + Math.random().toString(36).slice(2, 12), base = 'mprc' + PROTO + '/' + code + '/', enc = new TextEncoder(), dec = new TextDecoder();
+  const table = {}, lastN = {}, seen = {}; let lastHello = 0;
+  let mine = {}, n = 0, hs = [], cache = null, pend = false, listed = false, listT = 0, lastPub = 0, up = false;
+  const str = t => { const b = enc.encode(t), o = new Uint8Array(b.length + 2); o[0] = b.length >> 8; o[1] = b.length & 255; o.set(b, 2); return o; };
+  const pkt = (type, parts) => {           // cabeçalho fixo + tamanho variável + corpo
+    let len = 0; for (const q of parts) len += q.length; const head = [type]; let x = len;
+    do { let d = x % 128; x = Math.floor(x / 128); if (x > 0) d |= 128; head.push(d); } while (x > 0);
+    const o = new Uint8Array(head.length + len); o.set(head, 0); let off = head.length; for (const q of parts) { o.set(q, off); off += q.length; } return o;
+  };
+  const myTopic = str(base + uid);
+  const snap = () => cache || (cache = Object.keys(table).map(k => ({ peer: k, by: null, isMe: k === uid, sameTab: k === uid, kind: 'viewer', guest: false, presence: table[k] })));
+  const notify = () => { cache = null; if (pend) return; pend = true; requestAnimationFrame(() => { pend = false; const p = snap(); hs.forEach(h => { try { h({ peers: p }); } catch (e) {} }); }); };
+  const drop = k => { if (k !== uid && k in table) { delete table[k]; delete seen[k]; notify(); } };
+  const conns = BROKERS.map(url => ({ url, ws: null, ok: false, buf: new Uint8Array(0), tries: 0, direct: {}, fwd: {} }));
+  const refresh = () => { const v = listed && conns.some(c => c.ok); if (v !== up) { up = v; notify(); } };
+  function publish(c) { if (c.ok && c.ws && c.ws.readyState === 1) try { c.ws.send(pkt(0x30, [myTopic, enc.encode(JSON.stringify({ n, p: mine }))])); } catch (e) {} }
+  function publishAll() { if (!listed) return; n++; lastPub = Date.now(); conns.forEach(publish); }
+  function onPacket(c, type, body) {
+    if (type === 2) { if (body[1] === 0) c.ws.send(pkt(0x82, [new Uint8Array([0, 1]), str(base + '#'), new Uint8Array([0])])); else c.ws.close(); }      // CONNACK -> SUBSCRIBE
+    else if (type === 9) {                                                                                                                              // SUBACK
+      c.ok = true; c.tries = 0; if (!listT) listT = Date.now(); refresh();
+      try { c.ws.send(pkt(0x30, [str(base + '!oi'), enc.encode(uid)])); } catch (e) {}      // pede a todos que se apresentem já
+      if (listed) { n++; publish(c); }
+    }
+    else if (type === 3) {                                                                                                                              // PUBLISH
+      const tl = body[0] << 8 | body[1], k = dec.decode(body.subarray(2, 2 + tl)).slice(base.length), pay = body.subarray(2 + tl);
+      if (!k || k === uid) return;
+      if (k === '!oi') { const now = Date.now(); if (listed && dec.decode(pay) !== uid && now - lastHello > 300) { lastHello = now; publishAll(); } return; }
+      if (!pay.length) { drop(k); return; }
+      let m; try { m = JSON.parse(dec.decode(pay)); } catch (e) { return; }
+      if (!m || typeof m.n !== 'number' || !m.p || typeof m.p !== 'object') return;
+      const now = Date.now(); seen[k] = now; if (!m.f) c.direct[k] = now;
+      if (m.n <= (lastN[k] || 0)) return;          // o mesmo aviso chega pelos dois brokers: fica o mais novo
+      lastN[k] = m.n; table[k] = m.p; notify();
+      // Ponte: se alguém só alcança um dos brokers, quem alcança os dois repassa os avisos dele para o outro lado,
+      // para todos enxergarem exatamente as mesmas pessoas.
+      for (const o of conns) if (o !== c && o.ok && o.ws && o.ws.readyState === 1 && now - (o.direct[k] || 0) > 1500 && m.n > (o.fwd[k] || 0)) {
+        o.fwd[k] = m.n; try { o.ws.send(pkt(0x30, [str(base + k), enc.encode(JSON.stringify({ n: m.n, p: m.p, f: 1 }))])); } catch (e) {}
+      }
+    }
+  }
+  function open(c) {
+    let ws; try { ws = new WebSocket(c.url, 'mqtt'); } catch (e) { return; }
+    c.ws = ws; c.buf = new Uint8Array(0); ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {                    // CONNECT: sessão limpa, keepalive 30 s e "testamento" que avisa a saída se a conexão cair
+      const vh = new Uint8Array([0, 4, 77, 81, 84, 84, 4, 0x06, 0, 30]);
+      try { ws.send(pkt(0x10, [vh, str('mprc' + uid + Math.random().toString(36).slice(2, 6)), myTopic, new Uint8Array([0, 0])])); } catch (e) {}
+    };
+    ws.onmessage = e => {
+      const inb = new Uint8Array(e.data), b = new Uint8Array(c.buf.length + inb.length); b.set(c.buf, 0); b.set(inb, c.buf.length); c.buf = b;
+      for (;;) {                           // um pacote pode vir partido ou vários juntos
+        const d = c.buf; if (d.length < 2) break;
+        let len = 0, mul = 1, i = 1, done = false;
+        while (i < d.length && i < 5) { const v = d[i++]; len += (v & 127) * mul; mul *= 128; if (!(v & 128)) { done = true; break; } }
+        if (!done || d.length < i + len) break;
+        const type = d[0] >> 4, body = d.subarray(i, i + len); c.buf = d.slice(i + len);
+        try { onPacket(c, type, body); } catch (x) {}
+      }
+    };
+    const down = () => { if (c.ws !== ws) return; c.ws = null; c.ok = false; refresh(); c.tries++; setTimeout(() => open(c), Math.min(8000, 600 * c.tries)); };
+    ws.onclose = down; ws.onerror = () => { try { ws.close(); } catch (e) {} down(); };
+  }
+  conns.forEach(open);
+  setInterval(() => {
+    const now = Date.now();
+    // ouve a sala por 1,5 s antes de aparecer, para entrar na fila atrás de quem já estava
+    if (!listed && listT && now - listT > 2000) { listed = true; table[uid] = JSON.parse(JSON.stringify(mine)); refresh(); notify(); publishAll(); }
+    for (const k in seen) if (now - seen[k] > 8000) drop(k);
+    if (listed && now - lastPub > 1000) publishAll();                    // batimento
+  }, 250);
+  setInterval(() => { for (const c of conns) if (c.ok && c.ws && c.ws.readyState === 1) try { c.ws.send(new Uint8Array([0xC0, 0])); } catch (e) {} }, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { for (const c of conns) if (c.ws && c.ws.readyState > 1) { try { c.ws.onclose(); } catch (e) {} } publishAll(); } });
+  addEventListener('pagehide', () => { for (const c of conns) if (c.ok && c.ws) try { c.ws.send(pkt(0x30, [myTopic])); } catch (e) {} });
+  return {
+    presence(patch) { const q = Object.assign({}, mine, patch); for (const k in q) if (q[k] === null) delete q[k]; mine = q; if (listed) { table[uid] = JSON.parse(JSON.stringify(q)); notify(); publishAll(); } return Promise.resolve(); },
+    peers: () => snap(), onPeers(h) { hs.push(h); notify(); return () => {}; }, connected: () => up, links: () => conns.filter(c => c.ok).length + '/' + conns.length
+  };
+}
+(async () => {
+  const inClaude = !!(window.claude && window.claude.use) || /claude|anthropic/i.test(location.hostname);
+  let r = null;
+  if (inClaude) { try { if (window.claude && window.claude.use) r = await window.claude.use('room'); } catch (e) {} }
+  else if (window.WebSocket && window.TextEncoder) {
+    let m = /^#sala-([a-z0-9]{4,12})$/.exec(location.hash), code = m ? m[1] : Math.random().toString(36).slice(2, 8);
+    net.viaLink = !!m; net.t0 = Date.now(); setInterval(() => { if (state === 'menu') drawLobby(); }, 1000);
+    if (!m) try { history.replaceState(null, '', '#sala-' + code); } catch (e) { location.hash = 'sala-' + code; }
+    net.p2p = code; net.link = location.href.split('#')[0] + '#sala-' + code;
+    try { r = mqttRoom(code); } catch (e) { r = null; }
+  }
+  if (!r) return;
+  net.room = r; pub({ j: net.joinT, car: playerModel, rdy: false, st: 'menu', nm: myName });
+  try { r.onPeers(() => onRoom(), () => { net.room = null; net.list = []; net.host = false; drawLobby(); }); } catch (e) {}
+})();
+
+/* ---------------- FÍSICA ---------------- */
+function stepCar(c, dt, throttle, steer) {
+  const spin = c.spinT > 0, boost = c.boostT > 0;
+  if (spin) { throttle = 0; steer = 0; c.targetA = null; } else if (boost && throttle >= 0) throttle = 1;      // rodando: sem controle; turbo: acelera sozinho
+  let fx = Math.cos(c.a), fy = Math.sin(c.a);
+  const vf0 = c.vx * fx + c.vy * fy;
+  if (c.targetA != null) c.a += clamp(wrapA(c.targetA - c.a) * 14, -7, 7) * clamp(Math.abs(vf0) / 25, 0, 1) * dt;   // inclinação: o carro busca o ângulo pedido
+  else c.a += steer * TURN * clamp(vf0 / 38, -1, 1) * dt;
+  fx = Math.cos(c.a); fy = Math.sin(c.a);
+  let vf = c.vx * fx + c.vy * fy, vl = -c.vx * fy + c.vy * fx;
+  const s = T[c.ti], road = c.elev || c.lat < HW + 1, vmax = c.maxV * (road ? 1 : 0.55) * (boost ? 1.5 : 1) * (c.slowT > 0 ? 0.6 : 1) * (c.magOn ? 1.3 : 1);
+  let acc = 0;
+  if (throttle > 0) acc = vf < vmax ? ACC * (boost ? 2.4 : c.magOn ? 1.6 : 1) : 0;
+  else if (throttle < 0) acc = vf > 4 ? -BRAKE : (vf > -vmax * 0.4 ? -ACC * 0.7 : 0);
+  if (c.elev) {                                   // subida segura, descida empurra
+    const slope = (T[(c.ti + 2) % N].h - T[(c.ti - 2 + N) % N].h) / (4 * STEP);
+    acc -= slope * (fx * s.tx + fy * s.ty) * 9000;
+  }
+  vf += acc * dt;
+  vf *= Math.exp(-((throttle === 0 ? 0.9 : 0.12) + (road ? 0 : 1.3) + (spin ? 2.2 : 0)) * dt);
+  if (vf > vmax) vf += (vmax - vf) * Math.min(1, 4 * dt);
+  vl *= Math.exp(-(c.targetA != null ? (road ? TILT_GRIP : TILT_GRIP * 0.7) : (road ? 13 : 6)) * dt);
+  c.vx = fx * vf - fy * vl; c.vy = fy * vf + fx * vl;
+  c.x += c.vx * dt; c.y += c.vy * dt;
+  c.speed = vf;
+}
+function bounce(c, nx, ny, k) { const vn = c.vx * nx + c.vy * ny; if (vn < 0) { c.vx -= nx * vn * k; c.vy -= ny * vn * k; } }
+function winSearch(c, win) {
+  let best = c.ti, bd = 1e12;
+  for (let j = -win; j <= win; j++) { const i = (c.ti + j + N) % N, s = T[i], d = (s.x - c.x) * (s.x - c.x) + (s.y - c.y) * (s.y - c.y); if (d < bd) { bd = d; best = i; } }
+  c.ti = best; c.lat = Math.sqrt(bd);
+}
+function trackState(c) {
+  if (c.elev) {
+    winSearch(c, 12);
+    const s = T[c.ti], lat = (c.x - s.x) * s.nx + (c.y - s.y) * s.ny, lim = HW - 9;
+    if (Math.abs(lat) > lim) {                    // guard-rail
+      const sg = Math.sign(lat), over = Math.abs(lat) - lim;
+      c.x -= s.nx * sg * over; c.y -= s.ny * sg * over; bounce(c, -s.nx * sg, -s.ny * sg, 1.2);
+    }
+    if (!s.elev) c.elev = false;
+  } else {
+    winSearch(c, 15);
+    if (c.lat > 70) { const nt = nearestTrack(c.x, c.y, true); if (nt.i >= 0) { c.ti = nt.i; c.lat = nt.d; } }
+    let e = null, bd = (HW + 60) * (HW + 60);     // barranco mais próximo
+    for (const s of ELEV) { const d = (s.x - c.x) * (s.x - c.x) + (s.y - c.y) * (s.y - c.y); if (d < bd) { bd = d; e = s; } }
+    if (e) {
+      const lat = (c.x - e.x) * e.nx + (c.y - e.y) * e.ny, alo = (c.x - e.x) * e.tx + (c.y - e.y) * e.ty;
+      if (Math.abs(alo) < STEP * 2) {
+        if (Math.abs(lat) < HW - 2) { c.elev = true; c.ti = e.i; c.lat = Math.abs(lat); }      // entrou pela boca da rampa
+        else if (Math.abs(lat) < HW + 7) { const sg = Math.sign(lat), push = HW + 7 - Math.abs(lat); c.x += e.nx * sg * push; c.y += e.ny * sg * push; bounce(c, e.nx * sg, e.ny * sg, 1.3); }
+      }
+    }
+  }
+  const sec = Math.floor(c.ti * 8 / N);
+  if (sec === c.cp % 8) c.cp++;
+  c.hv += ((c.elev ? T[c.ti].h : 0) - c.hv) * 0.2;
+}
+function obstacles(c) {
+  if (!c.elev) {
+    for (const t of TREES) {
+      const dx = c.x - t.x, dy = c.y - t.y, rr = t.r + 7; if (dx > rr || dx < -rr || dy > rr || dy < -rr) continue;
+      const d = Math.hypot(dx, dy); if (d < rr && d > 0.01) { c.x = t.x + dx / d * rr; c.y = t.y + dy / d * rr; bounce(c, dx / d, dy / d, 1.4); }
+    }
+    for (const o of HOUSES) {
+      const qx = clamp(c.x, o.x, o.x + o.w), qy = clamp(c.y, o.y, o.y + o.h), dx = c.x - qx, dy = c.y - qy, d = Math.hypot(dx, dy);
+      if (d < 8) { if (d > 0.01) { c.x = qx + dx / d * 8; c.y = qy + dy / d * 8; bounce(c, dx / d, dy / d, 1.4); } else { c.y = o.y + o.h + 8; } }
+    }
+  }
+  if (c.x < 40) { c.x = 40; bounce(c, 1, 0, 1.3); } if (c.x > W - 40) { c.x = W - 40; bounce(c, -1, 0, 1.3); }
+  if (c.y < 40) { c.y = 40; bounce(c, 0, 1, 1.3); } if (c.y > H - 40) { c.y = H - 40; bounce(c, 0, -1, 1.3); }
+}
+function score(c) { const sec = Math.floor(c.ti * 8 / N); return c.finished ? 1e7 - c.finT : c.cp * 1000 + (sec === ((c.cp - 1) % 8 + 8) % 8 ? c.ti - sec * N / 8 : 0); }
+function aiDrive(c, dt) {
+  const look = 9 + Math.round(Math.abs(c.speed || 0) * 0.09), tg = T[(c.ti + look) % N];
+  const lane = T[c.ti].elev ? c.lane * 0.5 : c.lane;
+  const diff = wrapA(Math.atan2(tg.y + tg.ny * lane - c.y, tg.x + tg.nx * lane - c.x) - c.a);
+  let vmax = c.maxV * (1 - Math.min(0.3, Math.abs(T[(c.ti + 12) % N].curv) * 16));
+  { const lead = leadHuman(); const gap = lead && !lead.finished && c.cpu ? score(c) - score(lead) : 0; if (gap > 160) vmax *= 0.84; else if (gap < -400) vmax *= 1.08; }
+  stepCar(c, dt, (c.speed || 0) < vmax ? 1 : 0, clamp(diff * 2.1, -1, 1));
+  c.stuck = (Math.abs(c.speed) < 12) ? c.stuck + dt : 0;
+  if (c.stuck > 1.6 || (!c.elev && inLake(c.x, c.y, 0.97))) {        // destrava: volta ao meio da pista
+    const s = T[c.ti]; c.x = s.x; c.y = s.y; c.a = Math.atan2(s.ty, s.tx); c.vx = c.vy = 0; c.stuck = 0; c.elev = s.elev;
+  }
+}
+function spawn(x, y, n, cols, sp, life) { for (let k = 0; k < n; k++) { const a = Math.random() * 6.28, v = sp * (0.3 + Math.random()); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: life * (0.5 + Math.random() * 0.5), c: cols[k % cols.length] }); } }
+
+function update(dt) {
+  simT += dt;
+  if (state === 'menu') return;
+  if (state === 'count') {
+    const before = Math.ceil(countT - 0.6);
+    if (net.racing && net.startAt) countT = (net.startAt - Date.now()) / 1000 + 0.6; else countT -= dt;
+    const now = Math.min(3, Math.ceil(countT - 0.6));
+    if (now !== before || $('big').classList.contains('hidden')) { $('big').classList.remove('hidden'); $('big').textContent = now > 0 ? now : 'JÁ!'; beep(now > 0 ? 440 : 880, now > 0 ? 0.12 : 0.35); }
+    if (countT <= 0.6 && state === 'count') { state = 'race'; noTiltT = 0; if (net.host && net.racing && net.r) { net.r = hostR('race'); pub({ r: net.r }); } }
+    return;
+  }
+  if ($('big').textContent === 'JÁ!' && raceT > 0.7) $('big').classList.add('hidden');
+  if (state === 'splash') {
+    splashT -= dt; player.sink = Math.min(1, player.sink + dt * 2);
+    if (splashT <= 0) {
+      $('big').classList.add('hidden');
+      if (net.racing && !net.multi && net.host) startHostRace([]);
+      else if (net.racing) { const c = player; c.x = c.gx; c.y = c.gy; c.a = c.ga; c.ti = c.gti; c.vx = c.vy = 0; c.elev = false; c.sink = 0; c.hv = 0; state = 'race'; }   // em grupo a corrida continua: só o seu carro volta à largada
+      else resetRace();
+    }
+  }
+  if (net.racing && net.startAt) raceT = Math.max(0, (Date.now() - net.startAt) / 1000);      // cronômetro igual em todos os celulares
+  else if (state === 'race') raceT += dt;
+  // direção do jogador
+  // Setas/teclado: comandam a velocidade de giro.
+  // Inclinação: o ângulo do celular vira o ângulo do bico do carro em relação à direção em que o carro está
+  // andando (não em relação à pista). Celular nivelado = carro segue reto. Com o bico virado, a trajetória
+  // vai dobrando para aquele lado enquanto a inclinação for mantida; é o piloto que conduz nas curvas.
+  let steer = 0; player.targetA = null;
+  if (input.left || input.right) { steer = (input.right ? 1 : 0) - (input.left ? 1 : 0); steerSm += (steer - steerSm) * Math.min(1, dt * 40); }
+  else if (steerMode === 'tilt' && tiltSeen) {
+    const off = clamp(Math.sign(tilt) * Math.max(0, Math.abs(tilt) - 1) * SENS[sens], -MAXOFF, MAXOFF);
+    let ref = player.a;
+    if (Math.hypot(player.vx, player.vy) > 8) {
+      const fwd = player.vx * Math.cos(player.a) + player.vy * Math.sin(player.a) >= 0 ? 1 : -1;
+      ref = Math.atan2(fwd * player.vy, fwd * player.vx);
+    }
+    player.targetA = ref + off * Math.PI / 180;
+    steerSm = off / MAXOFF;
+  } else steerSm += (0 - steerSm) * Math.min(1, dt * 40);
+  if (state === 'race' && steerMode === 'tilt' && !tiltSeen && isTouch) { noTiltT += dt; if (noTiltT > 1.3) tiltFallback(); }
+  for (const c of cars) {
+    if (c.ctrl === 'net') { netStep(c, dt); continue; }
+    if (c === player && state === 'splash') continue;
+    if (c.ai || c.finished) { c.targetA = null; aiDrive(c, dt); }
+    else stepCar(c, dt, input.gas ? 1 : input.brk ? -1 : 0, steerSm);
+    trackState(c); obstacles(c); if (state !== 'count') itemsCar(c, dt);
+    if (!c.finished && c.cp >= 8 * LAPS + 1) { c.finished = true; c.finT = raceT; if (c === player) finish(); }
+    if (!c.elev && c.lat > HW + 2 && Math.abs(c.speed) > 45 && Math.random() < 0.35) spawn(c.x - Math.cos(c.a) * 8, c.y - Math.sin(c.a) * 8, 1, ['#b9a56a', '#6fae4c', '#8c7a48'], 14, 0.45);
+  }
+  // batidas entre carros
+  for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
+    const a = cars[i], b = cars[j]; if (Math.abs(a.hv - b.hv) > 0.35 || (a === player || b === player) && state === 'splash' || a.sink > 0.2 || b.sink > 0.2) continue;
+    const wa = a.ctrl === 'net' ? 0 : 1, wb = b.ctrl === 'net' ? 0 : 1; if (!wa && !wb) continue;      // carro remoto não é empurrado daqui
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d < 14 && d > 0.01) { const p = (14 - d) / 2, nx = dx / d, ny = dy / d; if (wa) { a.x -= nx * p; a.y -= ny * p; bounce(a, -nx, -ny, 0.6); } if (wb) { b.x += nx * p; b.y += ny * p; bounce(b, nx, ny, 0.6); } }
+  }
+  // água
+  if (state === 'race' && !player.elev && inLake(player.x, player.y, 0.97)) {
+    state = 'splash'; splashT = 1.5; player.vx = player.vy = 0; player.sink = 0;
+    spawn(player.x, player.y, 34, ['#ffffff', '#a7dcff', '#63b4ea'], 60, 0.8); noise(0.5);
+    $('big').classList.remove('hidden'); $('big').textContent = 'SPLASH!'; toast('Caiu na água! De volta à largada…', 1800);
+  }
+  for (let k = parts.length - 1; k >= 0; k--) { const p = parts[k]; p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; if (p.t <= 0) parts.splice(k, 1); }
+}
+function drawRank() {
+  const order = cars.slice().sort((a, b) => score(b) - score(a)), pos = order.indexOf(player) + 1;
+  $('endTitle').textContent = pos === 1 ? 'VITÓRIA!' : 'CHEGADA!';
+  $('endSub').textContent = 'Você terminou em ' + pos + 'º lugar · ' + fmt(player.finT);
+  $('rank').innerHTML = '';
+  order.forEach((c, k) => { const li = document.createElement('li'); if (c === player) li.className = 'me'; const a = document.createElement('span'), b = document.createElement('span'); a.textContent = (k + 1) + 'º  ' + c.name + (c === player && c.name !== 'VOCÊ' ? ' (você)' : ''); b.textContent = c.finished ? fmt(c.finT) : 'correndo…'; li.append(a, b); $('rank').append(li); });
+  $('again').textContent = net.racing && net.multi ? (net.host ? 'VOLTAR À SALA (TODOS)' : 'VOLTAR À SALA') : 'CORRER DE NOVO';
+}
+function finish() {
+  state = 'done'; drawRank();
+  beep(660, 0.15); setTimeout(() => beep(990, 0.4), 160);
+  setTimeout(() => { if (state === 'done') { $('end').classList.remove('hidden'); showPads(false); } }, 900);
+}
+const fmt = t => Math.floor(t / 60) + ':' + ('0' + (t % 60).toFixed(1)).slice(-4);
+
+/* ---------------- ITENS (estilo kart, com peças de carrinho de controle remoto) ----------------
+   Bons: caixa surpresa (?) dá um item para usar no botão USAR; faixas de turbo no asfalto aceleram na hora.
+   Ruins: caixa vermelha (pilha fraca) e poças de óleo. Cada celular decide o que acontece com o próprio carro
+   (e o anfitrião, com os do computador) e avisa os outros por uma lista curta de acontecimentos. */
+const ITEMS = {
+  turbo:  { name: 'PILHA TURBO',   draw: r => { r(3, 1, 6, 10, '#f2c230'); r(5, 0, 2, 1, '#ccc'); r(3, 1, 6, 2, '#2a2c35'); r(6, 4, 1, 2, '#fff'); r(5, 6, 3, 1, '#fff'); r(5, 7, 1, 2, '#fff'); } },
+  shot:   { name: 'BOLINHA',       draw: r => { r(4, 2, 4, 8, '#3d7be0'); r(2, 4, 8, 4, '#3d7be0'); r(3, 3, 6, 6, '#3d7be0'); r(4, 3, 2, 2, '#cfe6ff'); r(6, 6, 2, 1, '#fff'); } },
+  oil:    { name: 'ÓLEO',          draw: r => { r(5, 1, 2, 2, '#111'); r(4, 3, 4, 2, '#111'); r(3, 5, 6, 4, '#111'); r(4, 9, 4, 1, '#111'); r(4, 6, 1, 2, '#778'); } },
+  shield: { name: 'BOLHA',         draw: r => { const c = '#7fe7ff'; r(4, 1, 4, 1, c); r(2, 2, 2, 1, c); r(8, 2, 2, 1, c); r(1, 4, 1, 4, c); r(10, 4, 1, 4, c); r(2, 9, 2, 1, c); r(8, 9, 2, 1, c); r(4, 10, 4, 1, c); r(1, 3, 1, 1, c); r(10, 3, 1, 1, c); r(1, 8, 1, 1, c); r(10, 8, 1, 1, c); r(3, 3, 2, 1, '#fff'); } },
+  magnet: { name: 'ÍMÃ',           draw: r => { r(2, 1, 3, 8, '#e5483a'); r(7, 1, 3, 8, '#e5483a'); r(2, 8, 8, 3, '#e5483a'); r(2, 1, 3, 2, '#ddd'); r(7, 1, 3, 2, '#ddd'); } },
+  jam:    { name: 'INTERFERÊNCIA', draw: r => { r(5, 5, 2, 6, '#ddd'); r(4, 10, 4, 1, '#ddd'); r(2, 1, 1, 3, '#ffd23f'); r(9, 1, 1, 3, '#ffd23f'); r(4, 2, 1, 2, '#ffd23f'); r(7, 2, 1, 2, '#ffd23f'); r(5, 3, 2, 1, '#fff'); } }
+};
+for (const k in ITEMS) { const c = document.createElement('canvas'); c.width = c.height = 12; const g = c.getContext('2d'); ITEMS[k].draw((x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); }); ITEMS[k].icon = c; }
+const BOXES = [], PADS = [], SLICKS = [];
+(function () {
+  const ok = i => circ(i, I_OVER) > 34 && circ(i, cpIdx[5]) > 16 && i > 30 && i < N - 30;
+  for (let r = 0; r < 12; r++) { const i = Math.round((r + 0.5) * N / 12); if (!ok(i)) continue; const s = T[i]; [-16, 0, 16].forEach((lat, k) => BOXES.push({ x: s.x + s.nx * lat, y: s.y + s.ny * lat, i, bad: r % 3 === 1 && k === 1, t: 0 })); }
+  [0.06, 0.27, 0.47, 0.64, 0.9].forEach((f, k) => { let i = Math.round(f * N); while (!ok(i)) i = (i + 9) % N; const s = T[i], lat = k % 2 ? 11 : -11; PADS.push({ x: s.x + s.nx * lat, y: s.y + s.ny * lat, i, a: Math.atan2(s.ty, s.tx) }); });
+  [0.16, 0.37, 0.57, 0.73, 0.84].forEach((f, k) => { let i = Math.round(f * N); while (!ok(i)) i = (i + 9) % N; const s = T[i], lat = k % 2 ? -12 : 12; SLICKS.push({ x: s.x + s.nx * lat, y: s.y + s.ny * lat, i }); });
+})();
+let evOut = [], evSeq = 0, evSeen = {}, shots = [], oils = [], removed = {};
+function resetItems() { for (const b of BOXES) b.t = 0; shots = []; oils = []; removed = {}; evOut = []; evSeen = {}; updateItemUI(); }
+const owned = c => c.ctrl === 'local' || c.ctrl === 'ai';
+const evId = () => (net.me ? net.me.slice(-4) : 'eu') + (evSeq + 1);
+function fire(e) { e.i = ++evSeq; applyEv(e); if (net.racing) { evOut.push(e); if (evOut.length > 10) evOut.shift(); } }
+function applyEv(e) {
+  if (e.k === 'b') { const b = BOXES[e.n]; if (b) b.t = Math.max(b.t, e.t + 6); }
+  else if (e.k === 'o') { if (!removed[e.id] && !oils.some(o => o.id === e.id) && raceT - e.t < 25) oils.push({ id: e.id, x: e.x, y: e.y, ti: e.ti, t: e.t }); }
+  else if (e.k === 's') { if (!removed[e.id] && !shots.some(o => o.id === e.id) && raceT - e.t < 3.2) shots.push({ id: e.id, ti: e.ti, lat: e.lat, t: e.t, m: e.m }); }
+  else if (e.k === 'x') { removed[e.id] = 1; oils = oils.filter(o => o.id !== e.id); shots = shots.filter(o => o.id !== e.id); }
+  else if (e.k === 'p') { if (raceT - e.t < 1.5) for (const c of cars) if (owned(c) && c.model !== e.m && !c.finished) hitCar(c, 'slow', 'INTERFERÊNCIA!'); }
+}
+function shotPos(s) {                     // a bolinha rola pela pista, então faz as curvas sozinha
+  const dt = raceT - s.t; if (dt < 0 || dt > 3.2) return null;
+  const i = (s.ti + Math.floor(dt * 340 / STEP)) % N, q = T[i], lat = s.lat * Math.max(0, 1 - dt / 1.2);
+  return { x: q.x + q.nx * lat, y: q.y + q.ny * lat, i };
+}
+const close = (c, o, r) => Math.abs(c.x - o.x) < r && Math.abs(c.y - o.y) < r;
+const carAhead = (c, maxS) => cars.some(o => o !== c && !o.finished && (o.ti - c.ti + N) % N > 2 && (o.ti - c.ti + N) % N < maxS);
+function hitCar(c, kind, msg) {
+  if (c.shieldT > 0) { c.shieldT = 0; spawn(c.x, c.y, 14, ['#7fe7ff', '#ffffff'], 50, 0.5); if (c === player) { toast('A bolha segurou!', 1200); beep(1200, 0.12); } return; }
+  if (kind === 'spin') { c.spinT = 1.2; c.immT = 3.2; c.boostT = 0; if (c === player) { toast(msg || 'ESCORREGOU!', 1200); noise(0.3); } }
+  else { c.slowT = 3; if (c === player) { toast(msg || 'PILHA FRACA!', 1400); beep(180, 0.3); } }
+}
+function rollItem(c) {                    // quem está atrás tira itens melhores
+  const order = cars.slice().sort((a, b) => score(b) - score(a)), back = order.indexOf(c) / Math.max(1, order.length - 1);
+  const w = { turbo: 3, shot: 1 + 3 * back, oil: 3 - 2 * back, shield: 3 - 1.5 * back, magnet: 0.5 + 2.5 * back, jam: 1.6 * back };
+  let tot = 0; for (const k in w) tot += w[k]; let x = Math.random() * tot; for (const k in w) { x -= w[k]; if (x <= 0) return k; } return 'turbo';
+}
+function useItem(c) {
+  const it = c.item; if (!it || c.spinT > 0) return; c.item = null;
+  if (it === 'turbo') c.boostT = 2.4;
+  else if (it === 'shield') c.shieldT = 7;
+  else if (it === 'magnet') c.magT = 4.5;
+  else if (it === 'shot') { const q = T[c.ti]; fire({ k: 's', id: evId(), ti: (c.ti + 5) % N, lat: Math.round(clamp((c.x - q.x) * q.nx + (c.y - q.y) * q.ny, -20, 20)), t: r2(raceT), m: c.model }); }
+  else if (it === 'oil') fire({ k: 'o', id: evId(), x: r1(c.x - Math.cos(c.a) * 20), y: r1(c.y - Math.sin(c.a) * 20), ti: c.ti, t: r2(raceT) });
+  else if (it === 'jam') fire({ k: 'p', m: c.model, t: r2(raceT) });
+  if (c === player) { beep(it === 'turbo' ? 520 : 760, 0.15); updateItemUI(); }
+}
+function playerUse() { if (player && state === 'race' && !player.finished && !player.ai) useItem(player); }
+function updateItemUI() {
+  const it = player && player.item, el = $('use'); el.classList.toggle('empty', !it); $('useName').textContent = it ? ITEMS[it].name : 'SEM ITEM';
+  const g = el.querySelector('canvas').getContext('2d'); g.clearRect(0, 0, 12, 12); if (it) g.drawImage(ITEMS[it].icon, 0, 0);
+}
+function itemsCar(c, dt) {                // só para os carros que este celular simula
+  for (const k of ['boostT', 'spinT', 'slowT', 'shieldT', 'magT', 'immT']) if (c[k] > 0) c[k] = Math.max(0, c[k] - dt);
+  c.magOn = c.magT > 0 && carAhead(c, 95);
+  c.fx = (c.shieldT > 0 ? 1 : 0) | (c.boostT > 0 ? 2 : 0) | (c.spinT > 0 ? 4 : 0) | (c.slowT > 0 ? 8 : 0) | (c.magOn ? 16 : 0);
+  if (c.finished || c.sink > 0) return;
+  for (let n = 0; n < BOXES.length; n++) {
+    const b = BOXES[n]; if (raceT < b.t || !close(c, b, 11) || circ(c.ti, b.i) > 8) continue;
+    fire({ k: 'b', n, t: r2(raceT) });
+    if (b.bad) hitCar(c, 'slow');
+    else if (!c.item) { c.item = rollItem(c); c.useT = 0.8 + Math.random() * 2; if (c === player) { beep(880, 0.08); setTimeout(() => beep(1320, 0.1), 80); updateItemUI(); } }
+  }
+  for (const p of PADS) if (close(c, p, 13) && circ(c.ti, p.i) < 5) { if (c.boostT < 0.5 && c === player) beep(700, 0.1); c.boostT = Math.max(c.boostT, 1.1); }
+  if (c.immT <= 0 && c.spinT <= 0) {
+    let hit = false;
+    for (const o of SLICKS) if (close(c, o, 10) && circ(c.ti, o.i) < 6) { hitCar(c, 'spin'); hit = true; break; }
+    if (!hit) for (const o of oils) if (raceT - o.t > 0.6 && close(c, o, 10) && circ(c.ti, o.ti) < 8) { hitCar(c, 'spin'); fire({ k: 'x', id: o.id }); hit = true; break; }
+    if (!hit) for (const sh of shots) { if (sh.m === c.model) continue; const q = shotPos(sh); if (q && close(c, q, 13) && circ(c.ti, q.i) < 6) { hitCar(c, 'spin', 'LEVOU UMA BOLINHA!'); fire({ k: 'x', id: sh.id }); break; } }
+  }
+  if (c.boostT > 0 && Math.random() < 0.6) spawn(c.x - Math.cos(c.a) * 10, c.y - Math.sin(c.a) * 10, 1, ['#ffd23f', '#ff8a3d', '#fff3a8'], 26, 0.3);
+  if (c.ai && c.item && !(c === player && c.finished)) {      // o computador usa o item com algum critério
+    c.useT -= dt; const it = c.item;
+    const want = it === 'shot' ? carAhead(c, 50) : it === 'magnet' ? carAhead(c, 80) : it === 'oil' ? cars.some(o => o !== c && (c.ti - o.ti + N) % N > 2 && (c.ti - o.ti + N) % N < 32) : it === 'turbo' ? Math.abs(T[(c.ti + 10) % N].curv) < 0.004 : true;
+    if (c.useT <= 0 && (want || c.useT < -5)) useItem(c);
+  }
+}
+function drawItems(f, R) {                // no chão, entre a pista e os carros (o contexto já está com a câmera aplicada)
+  const vis = o => Math.abs(o.x - f.x) < R && Math.abs(o.y - f.y) < R, up = f.a + Math.PI / 2;
+  for (const p of PADS) if (vis(p)) {
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a); const ph = Math.floor(simT * 8) % 3;
+    for (let k = 0; k < 3; k++) { ctx.fillStyle = k === ph ? '#fff3a8' : '#ff9a2e'; for (let j = 0; j < 5; j++) { ctx.fillRect(-9 + k * 7 + (4 - j), -j - 1, 2, 1); ctx.fillRect(-9 + k * 7 + (4 - j), j, 2, 1); } }
+    ctx.restore();
+  }
+  const blob = (o, sheen) => { ctx.fillStyle = '#15161c'; ctx.fillRect(o.x - 6, o.y - 3, 12, 6); ctx.fillRect(o.x - 4, o.y - 5, 8, 10); ctx.fillRect(o.x - 8, o.y - 1, 16, 3); ctx.fillStyle = sheen; ctx.fillRect(o.x - 3, o.y - 2, 3, 1); ctx.fillRect(o.x + 1, o.y + 1, 2, 1); };
+  for (const o of SLICKS) if (vis(o)) blob(o, '#6a5acd');
+  for (const o of oils) if (vis(o)) blob(o, '#3fbf8f');
+  for (const b of BOXES) if (raceT >= b.t && vis(b)) {
+    const bob = Math.sin(simT * 4 + b.i) > 0 ? 1 : 0;
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(up);
+    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(-4, 3, 10, 4);
+    ctx.fillStyle = b.bad ? '#8f1d1d' : '#b8860b'; ctx.fillRect(-5, -5 - bob, 10, 10);
+    ctx.fillStyle = b.bad ? '#e5483a' : '#ffd23f'; ctx.fillRect(-5, -5 - bob, 9, 9);
+    ctx.fillStyle = b.bad ? '#2a0b0b' : '#fff';
+    if (b.bad) { ctx.fillRect(-3, -3 - bob, 2, 2); ctx.fillRect(1, -3 - bob, 2, 2); ctx.fillRect(-1, -1 - bob, 2, 2); ctx.fillRect(-3, 1 - bob, 2, 2); ctx.fillRect(1, 1 - bob, 2, 2); }
+    else { ctx.fillRect(-2, -4 - bob, 4, 1); ctx.fillRect(1, -3 - bob, 2, 2); ctx.fillRect(-1, -1 - bob, 2, 2); ctx.fillRect(-1, 2 - bob, 2, 1); }
+    ctx.restore();
+  }
+  for (const sh of shots) { const q = shotPos(sh); if (!q || !vis(q)) continue; ctx.fillStyle = '#1b2a55'; ctx.fillRect(q.x - 2, q.y - 3, 5, 6); ctx.fillRect(q.x - 3, q.y - 2, 7, 4); ctx.fillStyle = '#5a9bff'; ctx.fillRect(q.x - 2, q.y - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(q.x - 1, q.y - 2, 1, 1); }
+}
+function itemsTick() { if (shots.length) shots = shots.filter(o => raceT - o.t < 3.2); if (oils.length) oils = oils.filter(o => raceT - o.t < 25); }
+
+/* ---------------- DESENHO ---------------- */
+function drawCar(c) {          // desenhado em coordenadas do mundo; a câmera já está aplicada no contexto
+  const sc = (1 + 0.24 * c.hv) * (1 - 0.7 * c.sink);
+  ctx.save(); ctx.translate(c.x + 2 + 6 * c.hv, c.y + 3 + 8 * c.hv); ctx.rotate(c.a + Math.PI / 2); ctx.globalAlpha = 0.3 * (1 - c.sink); ctx.fillStyle = '#000'; ctx.fillRect(-7, -11, 14, 22); ctx.restore();
+  ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.a + Math.PI / 2 + (c.fx & 4 ? simT * 16 : 0)); ctx.scale(sc, sc); ctx.globalAlpha = 1 - 0.6 * c.sink;
+  if (c.fx & 2) { ctx.fillStyle = Math.floor(simT * 20) % 2 ? '#ffd23f' : '#ff8a3d'; ctx.fillRect(-3, 12, 2, 4); ctx.fillRect(1, 12, 2, 5); }     // chama do turbo
+  ctx.drawImage(MODELS[c.model].sprite, -8, -12);
+  if (c.fx & 8) { ctx.fillStyle = 'rgba(40,44,60,.45)'; ctx.fillRect(-8, -12, 16, 24); }                                                          // pilha fraca
+  ctx.restore();
+  if (c.fx & 17) { ctx.save(); ctx.translate(c.x, c.y); ctx.strokeStyle = c.fx & 1 ? '#7fe7ff' : '#ff5a4a'; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.55 + 0.3 * Math.sin(simT * 10); ctx.beginPath(); ctx.arc(0, 0, c.fx & 1 ? 15 : 12, 0, 6.3); ctx.stroke(); ctx.restore(); }   // bolha ou ímã
+}
+const mctx = $('mini').getContext('2d'), miniBase = document.createElement('canvas'); miniBase.width = 56; miniBase.height = 44;
+(function () { const g = miniBase.getContext('2d'), k = 56 / W; g.fillStyle = '#3f8fd0'; for (const l of LAKES) { g.beginPath(); g.ellipse(l.x * k, l.y * k, l.rx * k, l.ry * k, 0, 0, 6.3); g.fill(); }
+  g.beginPath(); for (let i = 0; i <= N; i += 4) { const s = T[i % N]; i ? g.lineTo(s.x * k, s.y * k) : g.moveTo(s.x * k, s.y * k); } g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); })();
+const tagEls = [];
+function drawTags(f, ox, oy) {    // balão com o nome de quem dirige, apontando para o carro (texto nítido, fora do canvas)
+  const show = state === 'count' || state === 'race' || state === 'splash' || state === 'done', ang = -(f.a + Math.PI / 2), co = Math.cos(ang), si = Math.sin(ang);
+  let n = 0;
+  if (show) for (const c of cars) {
+    if (c.cpu || c.sink > 0.5 || (c === player && !myName)) continue;
+    if (c.ctrl === 'net') c.name = peerName(c.key, c.slotN);
+    const dx = c.x - f.x, dy = c.y - f.y, sx = ox + dx * co - dy * si, sy = oy + dx * si + dy * co;
+    if (sx < -10 || sy < 0 || sx > vw + 10 || sy > vh + 10) continue;
+    let el = tagEls[n]; if (!el) { el = tagEls[n] = document.createElement('div'); el.className = 'tag'; $('tags').append(el); }
+    if (el.textContent !== c.name) el.textContent = c.name;
+    el.style.setProperty('--c', MODELS[c.model].col[0]); el.style.display = '';
+    el.style.transform = 'translate(' + Math.round(sx * S) + 'px,' + Math.round((sy - 17 - 6 * c.hv) * S) + 'px) translate(-50%,-100%)';
+    n++;
+  }
+  for (let k = n; k < tagEls.length; k++) tagEls[k].style.display = 'none';
+}
+const CAR_Y = 0.6;              // posição vertical fixa do carro na tela (0 = topo, 1 = base)
+function render() {
+  // Câmera presa ao carro: ele fica parado na tela apontando para cima, e o mapa inteiro gira em volta dele.
+  const f = player || { x: T[0].x, y: T[0].y - 60, a: -Math.PI / 2 };
+  const ox = Math.round(vw / 2), oy = Math.round(vh * CAR_Y), R = Math.ceil(Math.hypot(vw / 2, vh * Math.max(CAR_Y, 1 - CAR_Y))) + 3;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#1b5226'; ctx.fillRect(0, 0, vw, vh);
+  ctx.translate(ox, oy); ctx.rotate(-(f.a + Math.PI / 2)); ctx.translate(-f.x, -f.y);
+  const x0 = Math.max(0, Math.floor(f.x - R)), y0 = Math.max(0, Math.floor(f.y - R)), x1 = Math.min(W, Math.ceil(f.x + R)), y1 = Math.min(H, Math.ceil(f.y + R));
+  if (x1 > x0 && y1 > y0) ctx.drawImage(ground, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  ctx.fillStyle = '#eaf7ff';
+  for (const s of SPARK) { if (Math.abs(s.x - f.x) > R || Math.abs(s.y - f.y) > R) continue; const ph = Math.sin(simT * 2.2 + s.p); if (ph > 0.55) ctx.fillRect(s.x, s.y, ph > 0.85 ? 3 : 2, 1); }
+  if (state !== 'menu') drawItems(f, R);
+  const near = c => Math.abs(c.x - f.x) < R + 30 && Math.abs(c.y - f.y) < R + 30;
+  const above = c => c.elev && T[c.ti].h > 0.6 && circ(c.ti, I_OVER) < DECK_HALF + 8;
+  for (const c of cars) if (!above(c) && near(c)) drawCar(c);
+  ctx.drawImage(deck, DECK_O.x, DECK_O.y);
+  for (const c of cars) if (above(c) && near(c)) drawCar(c);
+  for (const p of parts) { ctx.fillStyle = p.c; ctx.fillRect(p.x - 1, p.y - 1, 2, 2); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawTags(f, ox, oy);
+  if (!player) return;
+  // HUD
+  const order = cars.slice().sort((a, b) => score(b) - score(a));
+  $('lap').textContent = Math.min(LAPS, Math.floor(Math.max(0, player.cp - 1) / 8) + 1) + '/' + LAPS;
+  $('pos').textContent = (order.indexOf(player) + 1) + 'º/' + cars.length;
+  $('time').textContent = fmt(raceT);
+  $('steerdot').style.left = (50 + steerSm * 44) + '%';
+  mctx.clearRect(0, 0, 56, 44); mctx.drawImage(miniBase, 0, 0);
+  for (const c of cars) { mctx.fillStyle = c === player ? '#ffd23f' : MODELS[c.model].col[0]; const r = c === player ? 3 : 2; mctx.fillRect(Math.round(c.x * 56 / W) - 1, Math.round(c.y * 56 / W) - 1, r, r); }
+  if (osc) {
+    const sp = Math.abs(player.speed || 0), on = !muted && (state === 'race' || state === 'count' || state === 'done'), now = AC.currentTime;
+    const gas = state === 'race' && input.gas && !player.finished;
+    const fr = 150 + sp * 2.7 + (gas ? 45 : 0);
+    osc.frequency.setTargetAtTime(fr, now, 0.05); osc2.frequency.setTargetAtTime(fr * 2.01, now, 0.05);
+    gainN.gain.setTargetAtTime(on ? (gas ? 0.05 : 0.014) + sp / MAXV * 0.02 : 0, now, 0.06);
+    // derrapagem: velocidade lateral do carro (de lado em relação ao bico)
+    const slip = Math.abs(-player.vx * Math.sin(player.a) + player.vy * Math.cos(player.a));
+    const road = player.elev || player.lat < HW + 1, k = clamp((slip - 22) / 60, 0, 1);
+    skidF.frequency.setTargetAtTime(road ? 2100 + k * 700 : 700, now, 0.05);
+    skidG.gain.setTargetAtTime(on && state === 'race' ? k * (road ? 0.16 : 0.07) : 0, now, 0.04);
+    if (state === 'race' && road && k > 0.25 && Math.random() < k * 0.6) spawn(player.x - Math.cos(player.a) * 9, player.y - Math.sin(player.a) * 9, 1, ['#e8e8e8', '#c9c9c9', '#f6f6f6'], 10, 0.4);
+  }
+}
+let last = 0, accT = 0, frameN = 0;
+function frame(t) {
+  const dt = Math.min(0.1, (t - last) / 1000 || 0); last = t; accT += dt;
+  netPull(); itemsTick();
+  let n = 0; while (accT >= 1 / 60 && n++ < 5) { update(1 / 60); accT -= 1 / 60; }
+  netPush(); frameN++;
+  if (state === 'done' && net.racing && frameN % 30 === 0) drawRank();
+  if (net.host && net.racing && net.r && frameN % 60 === 0) { dropLost(); if (String(freeCars()) !== String(net.r.fr)) { net.r = hostR(net.r.ph); pub({ r: net.r }); } }
+  render(); music(); requestAnimationFrame(frame);
+}
+
+/* ---------------- SOM ---------------- */
+let skidG = null, skidF = null, osc2 = null;
+let AC = null, osc = null, gainN = null, muted = false, musG = null, nzBuf = null, musNext = 0, musStep = 0;
+let silentEl = null;
+function audioUnlock() {
+  // iPhone: sem isto o som da página fica mudo quando a chavinha lateral está no silencioso.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  try {
+    if (!silentEl) {                       // um <audio> mudo em loop coloca o aparelho em modo "mídia"
+      const n = 4000, buf = new ArrayBuffer(44 + n), v = new DataView(buf), w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+      for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+      silentEl = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }))); silentEl.loop = true; silentEl.setAttribute('playsinline', '');
+    }
+    const pr = silentEl.play(); if (pr && pr.catch) pr.catch(() => {});
+  } catch (e) {}
+  if (AC) try { if (AC.state !== 'running') AC.resume(); const s = AC.createBufferSource(); s.buffer = AC.createBuffer(1, 1, 22050); s.connect(AC.destination); s.start(); } catch (e) {}
+}
+function audioInit() {
+  if (AC) { audioUnlock(); return; }
+  try { AC = new (window.AudioContext || window.webkitAudioContext)(); // motor: duas ondas (uma oitava de diferença) num filtro, como o zumbido de um motorzinho elétrico
+    osc = AC.createOscillator(); osc.type = 'sawtooth'; osc2 = AC.createOscillator(); osc2.type = 'square';
+    const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1900; gainN = AC.createGain(); gainN.gain.value = 0;
+    const g2 = AC.createGain(); g2.gain.value = 0.45;
+    osc.connect(f); osc2.connect(g2); g2.connect(f); f.connect(gainN); gainN.connect(AC.destination); osc.start(); osc2.start();
+    // derrapagem: ruído filtrado numa faixa aguda, em loop; o volume acompanha o quanto o carro anda de lado
+    const nb = AC.createBuffer(1, AC.sampleRate, AC.sampleRate), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const ns = AC.createBufferSource(); ns.buffer = nb; ns.loop = true; skidF = AC.createBiquadFilter(); skidF.type = 'bandpass'; skidF.frequency.value = 2300; skidF.Q.value = 5;
+    skidG = AC.createGain(); skidG.gain.value = 0; ns.connect(skidF); skidF.connect(skidG); skidG.connect(AC.destination); ns.start();
+    musG = AC.createGain(); musG.gain.value = 1; musG.connect(AC.destination);
+    nzBuf = AC.createBuffer(1, AC.sampleRate * 0.25, AC.sampleRate); const ch = nzBuf.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+  } catch (e) { AC = null; osc = null; }
+  audioUnlock();
+}
+// Tema original em estilo fanfarra de corrida: 8 compassos em ré maior, em colcheias.
+const EIGHTH = 60 / 164 / 2;
+const LEAD = [[74,0,74,78,81,0,78,81],[85,0,81,76,81,0,76,73],[74,0,74,78,83,0,78,83],[86,83,79,83,79,74,79,0],
+              [81,0,81,78,74,78,81,86],[85,0,85,81,76,81,85,88],[86,0,83,79,83,0,79,74],[76,76,0,76,81,81,85,88]];
+const BASS = [50, 45, 47, 43, 50, 45, 43, 45];
+const hz = n => 440 * Math.pow(2, (n - 69) / 12);
+function tone(type, f, t, d, vol) { const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.setValueAtTime(vol, t + d * 0.6); g.gain.linearRampToValueAtTime(0.0001, t + d); o.connect(g); g.connect(musG); o.start(t); o.stop(t + d + 0.02); }
+function drum(t, d, vol, hp) { const s = AC.createBufferSource(), g = AC.createGain(), f = AC.createBiquadFilter(); s.buffer = nzBuf; f.type = 'highpass'; f.frequency.value = hp; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + d); s.connect(f); f.connect(g); g.connect(musG); s.start(t); s.stop(t + d + 0.02); }
+function kick(t) { const o = AC.createOscillator(), g = AC.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(260, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.12); g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.14); o.connect(g); g.connect(musG); o.start(t); o.stop(t + 0.16); }
+function music() {
+  if (!AC || !musG) return;
+  musG.gain.value = muted ? 0 : 1; if (silentEl && muted !== silentEl.paused) { try { muted ? silentEl.pause() : silentEl.play().catch(() => {}); } catch (e) {} }
+  if (state === 'menu' || AC.state !== 'running') { musNext = 0; return; }
+  if (musNext < AC.currentTime) { musNext = AC.currentTime + 0.05; }
+  while (musNext < AC.currentTime + 0.2) {
+    const bar = Math.floor(musStep / 8) % 8, k = musStep % 8, t = musNext;
+    const n = LEAD[bar][k]; if (n) { tone('square', hz(n), t, EIGHTH * 0.95, 0.075); tone('sawtooth', hz(n) * 1.004, t, EIGHTH * 0.95, 0.045); }
+    tone('triangle', hz(BASS[bar] + 12 + (k & 1 ? 12 : 0)), t, EIGHTH * 0.9, 0.2); tone('square', hz(BASS[bar] + 24), t, EIGHTH * 0.5, 0.02);   // uma oitava acima: alto-falante de celular não toca grave
+    if (k === 0 || k === 4 || (k === 7 && bar % 4 === 3)) kick(t);
+    if (k === 2 || k === 6) drum(t, 0.11, 0.11, 1500);
+    drum(t, 0.03, 0.04, 7000);
+    musNext += EIGHTH; musStep++;
+  }
+}
+function beep(fr, d) { if (!AC || muted) return; try { const o = AC.createOscillator(), g = AC.createGain(); o.type = 'square'; o.frequency.value = fr; g.gain.value = 0.06; g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + d); o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + d); } catch (e) {} }
+function noise(d) { if (!AC || muted) return; try { const b = AC.createBuffer(1, AC.sampleRate * d, AC.sampleRate), ch = b.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length); const s = AC.createBufferSource(), g = AC.createGain(); g.gain.value = 0.12; s.buffer = b; s.connect(g); g.connect(AC.destination); s.start(); } catch (e) {} }
+
+/* ---------------- CONTROLES ---------------- */
+function bindPad(id, key) {
+  const el = $(id), set = v => { input[key] = v; el.classList.toggle('on', v); };
+  el.addEventListener('pointerdown', e => { e.preventDefault(); if (AC && AC.state !== 'running') audioUnlock(); try { el.setPointerCapture(e.pointerId); } catch (x) {} set(true); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, () => set(false));
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+bindPad('gas', 'gas'); bindPad('brk', 'brk'); bindPad('lft', 'left'); bindPad('rgt', 'right');
+const KEYS = { ArrowUp: 'gas', KeyW: 'gas', Space: 'gas', ArrowDown: 'brk', KeyS: 'brk', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+addEventListener('keydown', e => { if (e.target && e.target.tagName === 'INPUT') return; if (KEYS[e.code]) { input[KEYS[e.code]] = true; e.preventDefault(); } });
+addEventListener('keyup', e => { if (KEYS[e.code]) input[KEYS[e.code]] = false; });
+addEventListener('keydown', e => { if (e.target && e.target.tagName === 'INPUT') return; if ((e.code === 'KeyE' || e.code === 'Enter' || e.code === 'KeyX') && !e.repeat) playerUse(); });
+$('use').addEventListener('pointerdown', e => { e.preventDefault(); playerUse(); });
+document.addEventListener('touchmove', e => { if (!(e.target.closest && e.target.closest('#menu,#end'))) e.preventDefault(); }, { passive: false });
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+// Inclinação pelo vetor da gravidade, para funcionar com o celular em pé, deitado (paisagem) ou plano na mão.
+// "Volante": quando a tela está mais ou menos de pé, mede o giro do aparelho em relação ao lado que aponta para baixo.
+// "Plano": quando a tela aponta para cima, mede quanto o lado direito da tela desceu.
+let wAxis = null, flatMode = false;
+const WHEEL = [[0, -1, 1, 0], [0, 1, -1, 0], [1, 0, 0, 1], [-1, 0, 0, -1]];   // [baixoX, baixoY, direitaX, direitaY]
+function onTilt(e) {
+  if (e.gamma == null || e.beta == null) return;
+  const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
+  const gx = Math.cos(b) * Math.sin(g), gy = -Math.sin(b), m = Math.hypot(gx, gy);
+  flatMode = flatMode ? m < 0.55 : m < 0.42;
+  let v;
+  if (!flatMode) {
+    if (!wAxis || (gx * wAxis[0] + gy * wAxis[1]) / m < 0.42) { let bd = -2; for (const c of WHEEL) { const d = gx * c[0] + gy * c[1]; if (d > bd) { bd = d; wAxis = c; } } }
+    v = (gx * wAxis[2] + gy * wAxis[3]) / m;
+  } else {
+    let ang = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : (window.orientation || 0);
+    ang = (((ang + (rot ? 90 : 0)) % 360) + 360) % 360;
+    v = ang === 90 ? -gy : ang === 270 ? gy : ang === 180 ? -gx : gx;
+  }
+  tilt = Math.asin(clamp(v, -1, 1)) * 180 / Math.PI;
+  if (!tiltSeen) { tiltSeen = true; if (steerMode === 'tilt') showPads(state !== 'menu' && state !== 'done'); }
+}
+addEventListener('deviceorientation', onTilt);
+let perms = null;
+try { const p = window.claude && window.claude.use && window.claude.use('permissions'); if (p && p.then) p.then(v => { perms = v; }).catch(() => {}); } catch (e) {}
+function askTilt() {
+  const D = window.DeviceOrientationEvent;
+  if (D && typeof D.requestPermission === 'function') D.requestPermission().then(r => { if (r !== 'granted') tiltBlocked = true; }).catch(() => { tiltBlocked = true; });
+  if (perms) try { Promise.resolve(perms.state ? perms.state('motion') : null).then(st => { if (st === 'unavailable') { tiltBlocked = true; return; } if (st !== 'granted' && perms.request) return perms.request(['motion']); }).catch(() => {}); } catch (e) {}
+}
+function tiltFallback() {
+  if (document.body.classList.contains('btnsteer')) return;
+  document.body.classList.add('btnsteer'); showPads(true);
+  toast('O sensor de inclinação está bloqueado aqui. Abra o jogo no Safari ou Chrome para inclinar; por enquanto use as setas ◀ ▶', 6500);
+}
+function showPads(on) {
+  const arrows = on && isTouch && (steerMode === 'btn' || !tiltSeen && document.body.classList.contains('btnsteer'));
+  document.body.classList.toggle('btnsteer', arrows);
+  for (const id of ['gas', 'brk', 'use']) $(id).classList.toggle('hidden', !on);
+  for (const id of ['lft', 'rgt']) $(id).classList.toggle('hidden', !arrows);
+  for (const id of ['hud', 'mini', 'mute', 'steerbar']) $(id).classList.toggle('hidden', !on);
+  $('full').classList.toggle('hidden', !on || !canFull);
+}
+let toastT = 0;
+function toast(msg, ms) { $('toast').textContent = msg; $('toast').classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.add('hidden'), ms); }
+
+/* ---------------- MENU ---------------- */
+MODELS.forEach((m, i) => {
+  const b = document.createElement('button'), c = document.createElement('canvas'); c.width = 16; c.height = 24; c.className = 'px';
+  c.getContext('2d').drawImage(m.sprite, 0, 0); b.append(c, m.name); if (i === 0) b.className = 'sel';
+  b.onclick = () => { if (!b.classList.contains('taken')) pickCar(i); };
+  $('cars').append(b);
+});
+function pickCar(i) { playerModel = i; [...$('cars').children].forEach((x, k) => x.classList.toggle('sel', k === i)); pub({ car: i }); }
+function roomPending() { return !!net.p2p && net.viaLink && !(net.room && net.room.connected() && net.me) && Date.now() - net.t0 < 12000; }
+function invite() {
+  const done = () => toast('Link da sala copiado. Envie para quem vai jogar.', 2600);
+  try {
+    if (navigator.share) { navigator.share({ title: 'Mini Pilotos RC Turbo', text: 'Entra na minha corrida:', url: net.link }).catch(() => {}); return; }
+    navigator.clipboard.writeText(net.link).then(done, () => toast(net.link, 8000));
+  } catch (e) { toast(net.link, 8000); }
+}
+function drawLobby() {
+  const others = net.list.filter(q => q.peer !== net.me), on = !!net.room && !!net.me && others.length > 0, L = $('lobby');
+  const live = on && !net.host && !net.racing && inRace(net.hostR), fr = live ? (net.hostR.fr || []) : null;   // corrida andando: só os carros do computador estão livres
+  if (live && fr.length && !fr.includes(playerModel) && !net.want) pickCar(fr[0]);
+  [...$('cars').children].forEach((x, k) => x.classList.toggle('taken', live ? !fr.includes(k) : on && others.some(q => q.presence.car === k)));
+  L.classList.toggle('hidden', !on && !net.p2p); L.textContent = '';
+  if (net.p2p) {
+    const up = !!net.room && net.room.connected(), bt = document.createElement('button');
+    bt.className = 'inv'; bt.textContent = up ? 'CONVIDAR · ENVIAR LINK DA SALA' : 'CONECTANDO À SALA…'; bt.onclick = invite; L.append(bt);
+  }
+  if (!on) {
+    const hold = roomPending();     // veio por um link de sala e ainda não conectou: não deixa cair num jogo separado sem avisar
+    $('start').textContent = hold ? 'CONECTANDO À SALA…' : net.viaLink && !(net.room && net.room.connected()) ? 'SEM CONEXÃO · JOGAR SOZINHO' : 'LARGAR!';
+    $('start').classList.toggle('wait', hold); return;
+  }
+  const hostPeer = net.list.find(q => inRace(q.presence.r)) || net.list[0];
+  const head = document.createElement('b'); head.textContent = 'SALA · ' + net.list.length + ' jogadores' + (net.room.links ? ' · rede ' + net.room.links() : '') + ' · v' + PROTO; L.append(head);
+  net.list.forEach((q, k) => {
+    const row = document.createElement('div'), m = MODELS[q.presence.car], isHost = q === hostPeer, me = q.peer === net.me;
+    const dot = document.createElement('i'); dot.style.background = m ? m.col[0] : '#666';
+    const st = (isHost ? 'anfitrião · ' : '') + (q.presence.st && q.presence.st !== 'menu' ? 'correndo' : (me ? net.ready : q.presence.rdy) ? 'pronto' : 'escolhendo');
+    row.append(dot, (cleanName(me ? myName : q.presence.nm) || 'J' + (k + 1)) + (me ? ' (você)' : '') + ' · ' + (m ? m.name : '?') + ' · ' + st); if (me) row.className = 'me'; L.append(row);
+  });
+  const lob = others.filter(inLobby).slice(0, 3), nReady = (net.ready ? 1 : 0) + lob.filter(q => q.presence.rdy).length, wait = 'AGUARDANDO TODOS (' + nReady + '/' + (lob.length + 1) + ')…';
+  $('start').textContent = net.host ? (net.ready ? wait : 'LARGAR!') : live ? (net.want ? 'ENTRANDO NA CORRIDA…' : fr.length ? 'ENTRAR NA CORRIDA' : 'CORRIDA CHEIA · AGUARDE') : !net.ready ? 'ESTOU PRONTO' : wait;
+  $('start').classList.toggle('wait', live ? !!net.want || !fr.length : net.ready);
+}
+function setMode(m) { steerMode = m; $('mTilt').classList.toggle('sel', m === 'tilt'); $('mBtn').classList.toggle('sel', m === 'btn'); }
+$('mTilt').onclick = () => setMode('tilt'); $('mBtn').onclick = () => setMode('btn');
+function setSens(v) { sens = v; [...$('sens').children].forEach((b, k) => b.classList.toggle('sel', k === v)); try { localStorage.setItem('mprc-sens2', v); } catch (e) {} }
+[...$('sens').children].forEach((b, k) => { b.onclick = () => setSens(k); }); setSens(sens);
+function setHold(m) { holdMode = m; $('hLand').classList.toggle('sel', m === 'land'); $('hPort').classList.toggle('sel', m === 'port'); try { localStorage.setItem('mprc-hold', m); } catch (e) {} wAxis = null; resize(); }
+$('hLand').onclick = () => setHold('land'); $('hPort').onclick = () => setHold('port'); setHold(holdMode);
+if (!isTouch) { document.body.classList.add('notouch'); setMode('btn'); document.querySelector('.how').innerHTML = 'No computador: <b>setas</b> ou <b>WASD</b> para dirigir, <b>espaço</b> acelera.<br>No celular: <b>incline</b> o aparelho para virar.<br>Pegue as <b>caixas ?</b> e use o item com <b>E</b> ou <b>Enter</b>.'; }
+function go() {
+  audioInit();
+  if (roomPending()) { toast('Ainda conectando à sala. Aguarde uns segundos…', 2500); if (steerMode === 'tilt') askTilt(); return; }
+  if (steerMode === 'tilt') askTilt();
+  try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
+  if (steerMode === 'tilt' && tiltBlocked) document.body.classList.add('btnsteer');
+  const others = net.room && net.me ? net.list.filter(q => q.peer !== net.me) : [];
+  if (others.length && !net.host) {      // convidado
+    const r = net.hostR;
+    if (inRace(r)) {                     // corrida andando: pede para assumir um carro do computador
+      if (!(r.fr || []).includes(playerModel)) { toast('Esse carro não está livre nesta corrida.', 2500); return; }
+      net.ready = true; net.want = { id: r.id, car: playerModel }; pub({ rdy: true, want: net.want, car: playerModel });
+    } else { net.ready = true; pub({ rdy: true }); }   // sala parada: avisa que está pronto e espera a largada
+    drawLobby(); onRoom(); return;
+  }
+  if (net.room && net.me && net.host) {  // anfitrião: a largada só sai quando todos na sala estiverem prontos
+    net.ready = true; pub({ rdy: true });
+    if (others.filter(inLobby).slice(0, 3).some(q => !q.presence.rdy)) { drawLobby(); return; }
+    launch(others); return;              // sempre uma corrida de sala, para quem chegar depois poder entrar
+  }
+  $('menu').classList.add('hidden'); $('end').classList.add('hidden'); musStep = 0;
+  net.multi = false; net.racing = false; resetRace(); showPads(true);
+}
+$('nick').value = myName;
+$('nick').addEventListener('input', () => { myName = cleanName($('nick').value); try { localStorage.setItem('mprc-name', myName); } catch (e) {} pub({ nm: myName }); if (state === 'menu') drawLobby(); });
+$('nick').addEventListener('keydown', e => { if (e.key === 'Enter') $('nick').blur(); });
+$('start').onclick = go;
+$('again').onclick = () => {
+  if (!net.racing) { go(); return; }
+  if (net.host && !net.multi) { $('end').classList.add('hidden'); musStep = 0; startHostRace(net.list.filter(q => q.peer !== net.me)); showPads(true); return; }
+  if (net.host) { net.r = { id: net.raceId, ph: 'lobby' }; pub({ r: net.r }); }   // o anfitrião leva todo mundo de volta à sala
+  toLobby();
+};
+// Tela cheia: existe no Android, iPad e computador. O iPhone não oferece essa função para páginas.
+const canFull = !!(document.fullscreenEnabled && document.documentElement.requestFullscreen);
+$('full').onclick = () => { try { const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); if (p && p.catch) p.catch(() => toast('Tela cheia não é permitida aqui', 2500)); } catch (e) {} };
+$('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? '×' : '♪'; };
+
+window.__game = { net, T, cars: () => cars, player: () => player, update, state: () => state, ground, LAKES, HOUSES, TREES, setAuto: v => { player.ai = v; } };
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
