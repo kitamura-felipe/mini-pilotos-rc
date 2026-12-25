@@ -57,6 +57,7 @@ body.wide #toast{top:auto;bottom:calc(12px + var(--sab));max-width:46%}
 <button id="mute" class="hidden" aria-label="Som">♪</button>
 <button id="full" class="hidden" aria-label="Tela cheia">⛶</button>
 <div id="steerbar" class="hidden"><i id="steerdot"></i></div>
+<div id="tags"></div>
 <div id="toast" class="hidden"></div>
 <div id="big" class="hidden"></div>
 
@@ -94,7 +95,13 @@ body.btnsteer #brk{bottom:calc(104px + var(--sab));width:64px;height:54px}
 .go{display:block;width:100%;margin-top:14px;padding:14px;background:#2fae4e;color:#fff;font-size:20px;letter-spacing:3px;border:3px solid #fff;box-shadow:0 5px 0 #17642a}
 .go:active{transform:translateY(4px);box-shadow:0 1px 0 #17642a}
 body.wide .card{max-width:680px;display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:center;padding:12px 14px}
-body.wide .card h1{font-size:24px}
+body.wide .card h1{font-size:22px}
+body.wide .card .sub{display:none}
+body.wide .card h2{margin:8px 0 4px}
+body.wide #cars canvas{width:34px;height:51px}
+body.wide #nick{margin-bottom:4px;padding:4px 8px}
+#menu,#end{align-items:flex-start;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+#menu .card,#end .card{margin:auto}
 body.wide .card>div>h2:first-child{margin-top:0}
 body.wide #end .card{display:block;max-width:420px}
 body.wide .how{margin-top:8px}
@@ -107,6 +114,11 @@ body.notouch .touchonly{display:none}
 #lobby .me{color:var(--gold)}
 #lobby .inv{display:block;width:100%;padding:7px 4px;margin-bottom:4px;background:#3d63c9;color:#fff;font-weight:700;font-size:11px;letter-spacing:1px;border:2px solid #fff}
 .go.wait{background:#3a4258;box-shadow:0 5px 0 #1b2130;border-color:#8a93ab;font-size:14px;letter-spacing:1px}
+#nick{display:block;width:100%;margin:0 0 8px;padding:7px 8px;background:#1b2130;border:2px solid #3a4258;color:var(--paper);font:700 16px ui-monospace,Menlo,Consolas,monospace;text-align:center;letter-spacing:1px;border-radius:0;-webkit-user-select:text;user-select:text;touch-action:manipulation;outline:none}
+#nick:focus{border-color:var(--gold)}
+#nick::placeholder{color:#7d869c}
+.tag{--c:#fff;position:fixed;left:0;top:0;padding:1px 5px 2px;background:var(--ink);border:2px solid var(--c);color:#fff;font-size:11px;line-height:1.1;letter-spacing:.5px;white-space:nowrap;pointer-events:none;will-change:transform}
+.tag::after{content:'';position:absolute;left:50%;top:100%;margin-left:-4px;margin-top:2px;border:4px solid transparent;border-top-color:var(--c);border-bottom-width:0}
 #rank{list-style:none;margin:10px 0 0;padding:0;text-align:left;font-size:14px}
 #rank li{padding:5px 8px;border-bottom:1px dashed #3a4258;display:flex;justify-content:space-between}
 #rank li.me{color:var(--gold)}
@@ -116,6 +128,7 @@ body.notouch .touchonly{display:none}
     <div>
       <h1>MINI PILOTOS RC</h1>
       <div class="sub">3 voltas · 3 adversários · nível fácil</div>
+      <input id="nick" type="text" maxlength="12" placeholder="SEU NOME" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Seu nome">
       <h2>ESCOLHA SEU CARRINHO</h2>
       <div id="cars"></div>
       <div id="lobby" class="hidden"></div>
@@ -501,7 +514,7 @@ function buildRace(aiModels, humans) {
   aiModels.forEach((m, k) => { const c = newCar(m, slot++, true, k); if (net.multi) { c.name += ' (CPU)'; if (!net.host) { c.ctrl = 'net'; c.ai = false; } } c.key = k; cars.push(c); });
   humans.forEach(([peer, m], k) => {
     const mine = peer === null || peer === net.me, c = newCar(m, slot++, false, 0);
-    c.key = peer; if (mine) player = c; else { c.ctrl = 'net'; c.name = 'JOGADOR ' + (k + 1); }
+    c.key = peer; c.slotN = k; if (mine) { player = c; c.name = myName || 'VOCÊ'; } else { c.ctrl = 'net'; c.name = peerName(peer, k); }
     cars.push(c);
   });
   raceT = 0; countT = 3.6; state = 'count'; steerSm = 0;
@@ -514,6 +527,10 @@ function resetRace() { buildRace([0, 1, 2, 3].filter(m => m !== playerModel), [[
    Tudo viaja pela "presença" da sala, que qualquer participante pode enviar. Sem sala, o jogo é de um jogador. */
 const net = { viaLink: false, t0: 0, p2p: null, link: '', room: null, me: null, list: [], host: false, hostR: null, multi: false, racing: false, ready: false,
               joinT: Date.now(), first: true, raceId: 0, ro: null, aiM: null, r: null, tick: 0 };
+let myName = ''; try { myName = localStorage.getItem('mprc-name') || ''; } catch (e) {}
+const cleanName = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12).toUpperCase();
+myName = cleanName(myName);
+const peerName = (peer, k) => { const q = net.list.find(x => x.peer === peer); return (q && cleanName(q.presence.nm)) || 'JOGADOR ' + (k + 1); };
 const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
 function pub(patch) { if (net.room) try { const q = net.room.presence(patch); if (q && q.catch) q.catch(() => {}); } catch (e) {} }
 function inRace(r) { return !!r && (r.ph === 'count' || r.ph === 'race'); }
@@ -671,7 +688,7 @@ function mqttRoom(code) {
     try { r = mqttRoom(code); } catch (e) { r = null; }
   }
   if (!r) return;
-  net.room = r; pub({ j: net.joinT, car: playerModel, rdy: false, st: 'menu' });
+  net.room = r; pub({ j: net.joinT, car: playerModel, rdy: false, st: 'menu', nm: myName });
   try { r.onPeers(() => onRoom(), () => { net.room = null; net.list = []; net.host = false; drawLobby(); }); } catch (e) {}
 })();
 
@@ -826,7 +843,7 @@ function drawRank() {
   $('endTitle').textContent = pos === 1 ? 'VITÓRIA!' : 'CHEGADA!';
   $('endSub').textContent = 'Você terminou em ' + pos + 'º lugar · ' + fmt(player.finT);
   $('rank').innerHTML = '';
-  order.forEach((c, k) => { const li = document.createElement('li'); if (c === player) li.className = 'me'; const a = document.createElement('span'), b = document.createElement('span'); a.textContent = (k + 1) + 'º  ' + c.name; b.textContent = c.finished ? fmt(c.finT) : 'correndo…'; li.append(a, b); $('rank').append(li); });
+  order.forEach((c, k) => { const li = document.createElement('li'); if (c === player) li.className = 'me'; const a = document.createElement('span'), b = document.createElement('span'); a.textContent = (k + 1) + 'º  ' + c.name + (c === player && c.name !== 'VOCÊ' ? ' (você)' : ''); b.textContent = c.finished ? fmt(c.finT) : 'correndo…'; li.append(a, b); $('rank').append(li); });
   $('again').textContent = net.racing ? (net.host ? 'VOLTAR À SALA (TODOS)' : 'VOLTAR À SALA') : 'CORRER DE NOVO';
 }
 function finish() {
@@ -845,6 +862,23 @@ function drawCar(c) {          // desenhado em coordenadas do mundo; a câmera j
 const mctx = $('mini').getContext('2d'), miniBase = document.createElement('canvas'); miniBase.width = 56; miniBase.height = 44;
 (function () { const g = miniBase.getContext('2d'), k = 56 / W; g.fillStyle = '#3f8fd0'; for (const l of LAKES) { g.beginPath(); g.ellipse(l.x * k, l.y * k, l.rx * k, l.ry * k, 0, 0, 6.3); g.fill(); }
   g.beginPath(); for (let i = 0; i <= N; i += 4) { const s = T[i % N]; i ? g.lineTo(s.x * k, s.y * k) : g.moveTo(s.x * k, s.y * k); } g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); })();
+const tagEls = [];
+function drawTags(f, ox, oy) {    // balão com o nome de quem dirige, apontando para o carro (texto nítido, fora do canvas)
+  const show = state === 'count' || state === 'race' || state === 'splash' || state === 'done', ang = -(f.a + Math.PI / 2), co = Math.cos(ang), si = Math.sin(ang);
+  let n = 0;
+  if (show) for (const c of cars) {
+    if (c.cpu || c.sink > 0.5 || (c === player && !myName)) continue;
+    if (c.ctrl === 'net') c.name = peerName(c.key, c.slotN);
+    const dx = c.x - f.x, dy = c.y - f.y, sx = ox + dx * co - dy * si, sy = oy + dx * si + dy * co;
+    if (sx < -10 || sy < 0 || sx > vw + 10 || sy > vh + 10) continue;
+    let el = tagEls[n]; if (!el) { el = tagEls[n] = document.createElement('div'); el.className = 'tag'; $('tags').append(el); }
+    if (el.textContent !== c.name) el.textContent = c.name;
+    el.style.setProperty('--c', MODELS[c.model].col[0]); el.style.display = '';
+    el.style.transform = 'translate(' + Math.round(sx * S) + 'px,' + Math.round((sy - 17 - 6 * c.hv) * S) + 'px) translate(-50%,-100%)';
+    n++;
+  }
+  for (let k = n; k < tagEls.length; k++) tagEls[k].style.display = 'none';
+}
 const CAR_Y = 0.6;              // posição vertical fixa do carro na tela (0 = topo, 1 = base)
 function render() {
   // Câmera presa ao carro: ele fica parado na tela apontando para cima, e o mapa inteiro gira em volta dele.
@@ -864,6 +898,7 @@ function render() {
   for (const c of cars) if (above(c) && near(c)) drawCar(c);
   for (const p of parts) { ctx.fillStyle = p.c; ctx.fillRect(p.x - 1, p.y - 1, 2, 2); }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawTags(f, ox, oy);
   if (!player) return;
   // HUD
   const order = cars.slice().sort((a, b) => score(b) - score(a));
@@ -967,9 +1002,9 @@ function bindPad(id, key) {
 }
 bindPad('gas', 'gas'); bindPad('brk', 'brk'); bindPad('lft', 'left'); bindPad('rgt', 'right');
 const KEYS = { ArrowUp: 'gas', KeyW: 'gas', Space: 'gas', ArrowDown: 'brk', KeyS: 'brk', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
-addEventListener('keydown', e => { if (KEYS[e.code]) { input[KEYS[e.code]] = true; e.preventDefault(); } });
+addEventListener('keydown', e => { if (e.target && e.target.tagName === 'INPUT') return; if (KEYS[e.code]) { input[KEYS[e.code]] = true; e.preventDefault(); } });
 addEventListener('keyup', e => { if (KEYS[e.code]) input[KEYS[e.code]] = false; });
-document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => { if (!(e.target.closest && e.target.closest('#menu,#end'))) e.preventDefault(); }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 // Inclinação pelo vetor da gravidade, para funcionar com o celular em pé, deitado (paisagem) ou plano na mão.
@@ -1053,7 +1088,7 @@ function drawLobby() {
     const row = document.createElement('div'), m = MODELS[q.presence.car], isHost = q === hostPeer, me = q.peer === net.me;
     const dot = document.createElement('i'); dot.style.background = m ? m.col[0] : '#666';
     const st = isHost ? 'anfitrião' : q.presence.st && q.presence.st !== 'menu' ? 'correndo' : (me ? net.ready : q.presence.rdy) ? 'pronto' : 'escolhendo';
-    row.append(dot, 'J' + (k + 1) + (me ? ' (você)' : '') + ' · ' + (m ? m.name : '?') + ' · ' + st); if (me) row.className = 'me'; L.append(row);
+    row.append(dot, (cleanName(me ? myName : q.presence.nm) || 'J' + (k + 1)) + (me ? ' (você)' : '') + ' · ' + (m ? m.name : '?') + ' · ' + st); if (me) row.className = 'me'; L.append(row);
   });
   const busy = inRace(net.hostR), nReady = 1 + others.filter(q => q.presence.rdy).length;
   $('start').textContent = net.host ? 'LARGAR! (' + Math.min(4, nReady) + ')' : !net.ready ? 'ESTOU PRONTO' : busy ? 'CORRIDA EM ANDAMENTO…' : 'AGUARDANDO O ANFITRIÃO…';
@@ -1086,6 +1121,9 @@ function go() {
   } else { net.multi = false; net.racing = false; resetRace(); }
   showPads(true);
 }
+$('nick').value = myName;
+$('nick').addEventListener('input', () => { myName = cleanName($('nick').value); try { localStorage.setItem('mprc-name', myName); } catch (e) {} pub({ nm: myName }); if (state === 'menu') drawLobby(); });
+$('nick').addEventListener('keydown', e => { if (e.key === 'Enter') $('nick').blur(); });
 $('start').onclick = go;
 $('again').onclick = () => {
   if (!net.racing) { go(); return; }
