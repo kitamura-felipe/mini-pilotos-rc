@@ -4,4 +4,4 @@ Jogo de corrida visto de cima com carrinhos de controle remoto, em um único arq
 
 - Direção inclinando o celular, acelerador no polegar direito.
 - Até 4 jogadores por link de sala, sem login.
-- Inclui a biblioteca PeerJS 1.5.5 (licença MIT) embutida.
+- A sala usa brokers MQTT públicos (EMQX e HiveMQ) por WebSocket seguro; não há servidor próprio.
