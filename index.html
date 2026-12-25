@@ -525,7 +525,7 @@ function resetRace() { buildRace([0, 1, 2, 3].filter(m => m !== playerModel), [[
    Quem entrou primeiro é o anfitrião: ele dá a largada, define quem corre e simula os carros do computador.
    Cada celular simula o próprio carro e publica a posição; os outros carros são desenhados a partir do que chega.
    Tudo viaja pela "presença" da sala, que qualquer participante pode enviar. Sem sala, o jogo é de um jogador. */
-const net = { want: null, viaLink: false, t0: 0, p2p: null, link: '', room: null, me: null, list: [], host: false, hostR: null, multi: false, racing: false, ready: false,
+const net = { off: 0, t0: 0, startAt: 0, want: null, viaLink: false, t0: 0, p2p: null, link: '', room: null, me: null, list: [], host: false, hostR: null, multi: false, racing: false, ready: false,
               joinT: Date.now(), first: true, raceId: 0, ro: null, aiM: null, r: null, tick: 0 };
 let myName = ''; try { myName = localStorage.getItem('mprc-name') || ''; } catch (e) {}
 const cleanName = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12).toUpperCase();
@@ -548,12 +548,13 @@ function onRoom() {
   const hostPeer = ps.find(q => inRace(q.presence.r)) || ps[0] || null, wasHost = net.host;
   net.host = !!me && hostPeer === me;
   net.hostR = hostPeer && !net.host ? (hostPeer.presence.r || null) : null;
+  syncClock(hostPeer, ps, me);
   if (me && state === 'menu') {          // carro repetido: fica com quem está na frente da fila
     const mine = ps.indexOf(me), clash = ps.some((q, k) => k < mine && q.presence.car === playerModel);
     if (clash) { const free = [0, 1, 2, 3].find(m => !ps.some(q => q !== me && q.presence.car === m)); if (free != null) pickCar(free); }
   }
   if (net.host && !wasHost) {
-    if (net.racing && state !== 'menu') { for (const c of cars) if (c.cpu && c.ctrl === 'net') { c.ctrl = 'ai'; c.ai = true; } net.r = hostR('race'); }
+    if (net.racing && state !== 'menu') { for (const c of cars) if (c.cpu && c.ctrl === 'net') { c.ctrl = 'ai'; c.ai = true; } net.t0 = net.startAt; net.r = hostR(state === 'count' ? 'count' : 'race'); }
     else net.r = { id: net.raceId, ph: 'lobby' };
     pub({ r: net.r });
   }
@@ -568,12 +569,12 @@ function onRoom() {
   if (state === 'menu') drawLobby();
 }
 function freeCars() { return (net.aiM || []).filter(m => { const c = cars.find(x => x.cpu && x.model === m); return c && !c.finished; }); }
-function hostR(ph, ho) { return { id: net.raceId, ph, ro: net.ro, ai: net.aiM, fr: freeCars(), ho: ho || (net.r && net.r.ho) || {} }; }
+function hostR(ph, ho) { return { id: net.raceId, ph, t0: net.t0, ro: net.ro, ai: net.aiM, fr: freeCars(), ho: ho || (net.r && net.r.ho) || {} }; }
 function toHuman(c, peer, k) { c.cpu = false; c.ai = false; c.ctrl = 'net'; c.key = peer; c.slotN = k; c.snap = null; c.name = peerName(peer, k); }
 function admitLate(others) {             // anfitrião: quem chega no meio assume o carro do computador que escolheu, de onde ele estiver
   for (const q of others) {
     const w = q.presence.want;
-    if (!w || w.id !== net.raceId || net.ro.length >= 4 || net.ro.some(e => e[0] === q.peer)) continue;
+    if (!w || w.id !== net.raceId || net.ro.length >= 4 || net.ro.some(e => e[0] === q.peer)) continue;     // vale também para quem caiu e voltou
     const c = cars.find(x => x.cpu && x.model === w.car); if (!c || c.finished) continue;
     const ho = Object.assign({}, net.r && net.r.ho, { [q.peer]: { s: pack(c), t: r1(raceT) } });
     net.ro = net.ro.concat([[q.peer, c.model]]); net.aiM = net.aiM.filter(m => m !== c.model); net.multi = true;
@@ -581,9 +582,21 @@ function admitLate(others) {             // anfitrião: quem chega no meio assum
     net.r = hostR(net.r ? net.r.ph : 'race', ho); pub({ r: net.r });
   }
 }
-function syncRoster(r) {                 // quem já está correndo: o carro do computador vira o do novo jogador
-  if (!Array.isArray(r.ro) || r.ro.length === net.ro.length) return;
-  r.ro.forEach(([peer, m], k) => { if (!cars.some(c => !c.cpu && c.key === peer)) { const c = cars.find(x => x.cpu && x.model === m); if (c) toHuman(c, peer, k); } });
+function toCpu(c) { c.cpu = true; c.key = null; c.snap = null; c.lost = 0; c.lane = 0; c.maxV = MAXV * 0.72; c.name = MODELS[c.model].name + ' (CPU)'; c.ai = net.host; c.ctrl = net.host ? 'ai' : 'net'; }
+function dropLost() {                    // anfitrião: quem sumiu por mais de 10 s devolve o carro ao computador (e pode pedir de volta)
+  let ch = false; const now = performance.now();
+  for (const c of cars) if (!c.cpu && c.ctrl === 'net' && c.lost && now - c.lost > 10000) { const k = c.key; toCpu(c); net.ro = net.ro.filter(e => e[0] !== k); net.aiM = net.aiM.concat([c.model]); ch = true; }
+  if (ch) { net.multi = net.ro.length > 1; net.r = hostR(net.r ? net.r.ph : 'race'); pub({ r: net.r }); }
+}
+function syncRoster(r) {                 // todos seguem a lista do anfitrião: quem é gente, quem é computador
+  if (!Array.isArray(r.ro)) return;
+  const hm = {}; r.ro.forEach(([peer, m], k) => { hm[m] = [peer, k]; });
+  for (const c of cars) {
+    const h = hm[c.model];
+    if (c === player) { if (!h || h[0] !== net.me) { if (!net.want && !c.finished) { net.want = { id: r.id, car: c.model }; pub({ want: net.want }); } } else if (net.want) { net.want = null; pub({ want: null }); } continue; }
+    if (h && h[0] !== net.me) { if (c.cpu || c.key !== h[0]) toHuman(c, h[0], h[1]); }
+    else if (!h && !c.cpu) toCpu(c);
+  }
   net.ro = r.ro; net.aiM = r.ai || []; net.multi = net.ro.length > 1;
 }
 function startHostRace(others) {         // anfitrião: corre quem está pronto (até 4); o computador completa o grid
@@ -591,19 +604,50 @@ function startHostRace(others) {         // anfitrião: corre quem está pronto 
   for (const q of others) { const m = q.presence.car; if (q.presence.rdy && ro.length < 4 && [0, 1, 2, 3].includes(m) && !used.includes(m)) { ro.push([q.peer, m]); used.push(m); } }
   net.raceId = Date.now(); net.ro = ro; net.aiM = [0, 1, 2, 3].filter(m => !used.includes(m)); net.multi = ro.length > 1; net.racing = true;
   buildRace(net.aiM, ro);
-  net.r = hostR('count', {}); pub({ r: net.r, st: 'count' });
+  net.t0 = net.startAt = Date.now() + 4600;       // instante da luz verde, no relógio do anfitrião
+  net.r = hostR('count', {}); pub({ r: net.r, st: 'count', pt: Date.now() });
 }
+/* Relógio comum: cada convidado mede a diferença entre o relógio dele e o do anfitrião (ida e volta, como NTP),
+   para a largada e o cronômetro acontecerem no mesmo instante real em todos os celulares. */
+const sync = { host: null, lastPt: 0, lastPg: 0, sent: {}, two: [], one: [], rx: {} };
+function syncClock(hostPeer, ps, me) {
+  if (!hostPeer || !me) return;
+  if (hostPeer === me) {                 // anfitrião: anota quando recebeu o "ping" de cada um
+    net.off = 0;
+    for (const q of ps) if (q !== me && typeof q.presence.pg === 'number' && (!sync.rx[q.peer] || sync.rx[q.peer][0] !== q.presence.pg)) sync.rx[q.peer] = [q.presence.pg, Date.now()];
+    for (const k in sync.rx) if (!ps.some(q => q.peer === k)) delete sync.rx[k];
+    return;
+  }
+  if (sync.host !== hostPeer.peer) { sync.host = hostPeer.peer; sync.lastPt = 0; sync.two = []; sync.one = []; }
+  const hp = hostPeer.presence; if (typeof hp.pt !== 'number' || hp.pt === sync.lastPt) return;
+  sync.lastPt = hp.pt; const t4 = Date.now();
+  sync.one.push(hp.pt - t4); if (sync.one.length > 12) sync.one.shift();
+  const e = hp.po && hp.po[me.peer];
+  if (e && sync.sent[e[0]] && e[0] !== sync.lastPg) {
+    sync.lastPg = e[0]; const rtt = (t4 - e[0]) - (hp.pt - e[1]);
+    if (rtt >= 0 && rtt < 5000) { sync.two.push({ rtt, off: ((e[1] - e[0]) + (hp.pt - t4)) / 2 }); if (sync.two.length > 12) sync.two.shift(); }
+  }
+  // melhor medida = a de menor ida e volta; sem ela, usa a de mão única (erra só pelo atraso de um trecho)
+  net.off = sync.two.length ? sync.two.reduce((a, b) => b.rtt < a.rtt ? b : a).off : Math.max(...sync.one);
+  if (net.racing && net.t0 && state === 'count') net.startAt = net.t0 - net.off;
+}
+setInterval(() => {
+  if (!net.room || !net.me) return;
+  if (net.host) pub({ po: Object.assign({}, sync.rx), pt: Date.now() });
+  else { const t = Date.now(); sync.sent[t] = 1; const ks = Object.keys(sync.sent); if (ks.length > 20) delete sync.sent[ks[0]]; pub({ pg: t }); }
+}, 1000);
 const inLobby = q => !q.presence.st || q.presence.st === 'menu';
 function launch(others) { $('menu').classList.add('hidden'); $('end').classList.add('hidden'); musStep = 0; startHostRace(others); showPads(true); }
 function joinRace(r) {
   net.raceId = r.id; net.ro = r.ro; net.aiM = r.ai || []; net.multi = r.ro.length > 1; net.racing = true;
   $('menu').classList.add('hidden'); $('end').classList.add('hidden');
   musStep = 0; buildRace(net.aiM, net.ro); showPads(true);
+  net.t0 = +r.t0 || 0; net.startAt = net.t0 ? net.t0 - net.off : Date.now() + 3000;
   net.want = null; pub({ want: null });
   if (r.ph === 'race') {                 // entrou com a corrida andando: sem contagem, e no lugar em que o carro estava
     state = 'race'; countT = 0; noTiltT = 0; $('big').classList.add('hidden');
     const h = r.ho && r.ho[net.me], c = player;
-    if (h && Array.isArray(h.s) && c) { const v = h.s; c.x = v[0]; c.y = v[1]; c.a = v[2]; c.vx = v[3]; c.vy = v[4]; c.hv = v[5]; c.cp = v[6]; c.ti = v[7]; c.elev = !!v[8]; raceT = +h.t || 0; }
+    if (h && Array.isArray(h.s) && c) { const v = h.s; c.x = v[0]; c.y = v[1]; c.a = v[2]; c.vx = v[3]; c.vy = v[4]; c.hv = v[5]; c.cp = v[6]; c.ti = v[7]; c.elev = !!v[8]; }
   }
 }
 function toLobby() {
@@ -622,15 +666,13 @@ function netPull() {                     // lê o que os outros publicaram
   if (!net.room || !net.racing) return;
   let ps; try { ps = net.room.peers(); } catch (e) { return; }
   const by = {}; let hostP = null; for (const q of ps) { by[q.peer] = q; if (q.presence && inRace(q.presence.r)) hostP = hostP || q; }
-  let gone = false;
   for (const c of cars) {
     if (c.ctrl !== 'net') continue;
     let sn = null;
     if (c.cpu) sn = hostP && hostP.presence.a ? hostP.presence.a[c.model] : null;
-    else { const q = by[c.key]; if (!q) { c.gone = true; gone = true; continue; } sn = q.presence.p; }
+    else { const q = by[c.key]; if (!q) { c.lost = c.lost || performance.now(); continue; } c.lost = 0; sn = q.presence.p; }
     if (sn && sn !== c.snap) { c.snap = sn; c.snapT = performance.now(); }
   }
-  if (gone) cars = cars.filter(c => !c.gone);
 }
 function netStep(c, dt) {                // carro remoto: segue a última posição recebida, adiantada pela velocidade
   const sn = c.snap; if (!sn) return;
@@ -644,10 +686,11 @@ function leadHuman() { let b = null, bs = -1; for (const c of cars) if (!c.cpu) 
    outros. Não há ponto de encontro para disputar nem redes que bloqueiem: basta o celular ter internet.
    Usa dois brokers ao mesmo tempo, para um cobrir o outro. Nada do que passa ali é sensível (posição de carrinhos).
    Expõe a mesma interface da sala do Claude (presence / peers / onPeers), então o resto do jogo não muda. */
+const PROTO = 4;                 // versões diferentes do jogo não se misturam na mesma sala
 const BROKERS = window.__MQ || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 function mqttRoom(code) {
-  const uid = 'u' + Math.random().toString(36).slice(2, 12), base = 'mprc1/' + code + '/', enc = new TextEncoder(), dec = new TextDecoder();
-  const table = {}, lastN = {}, seen = {};
+  const uid = 'u' + Math.random().toString(36).slice(2, 12), base = 'mprc' + PROTO + '/' + code + '/', enc = new TextEncoder(), dec = new TextDecoder();
+  const table = {}, lastN = {}, seen = {}; let lastHello = 0;
   let mine = {}, n = 0, hs = [], cache = null, pend = false, listed = false, listT = 0, lastPub = 0, up = false;
   const str = t => { const b = enc.encode(t), o = new Uint8Array(b.length + 2); o[0] = b.length >> 8; o[1] = b.length & 255; o.set(b, 2); return o; };
   const pkt = (type, parts) => {           // cabeçalho fixo + tamanho variável + corpo
@@ -659,21 +702,32 @@ function mqttRoom(code) {
   const snap = () => cache || (cache = Object.keys(table).map(k => ({ peer: k, by: null, isMe: k === uid, sameTab: k === uid, kind: 'viewer', guest: false, presence: table[k] })));
   const notify = () => { cache = null; if (pend) return; pend = true; requestAnimationFrame(() => { pend = false; const p = snap(); hs.forEach(h => { try { h({ peers: p }); } catch (e) {} }); }); };
   const drop = k => { if (k !== uid && k in table) { delete table[k]; delete seen[k]; notify(); } };
-  const conns = BROKERS.map(url => ({ url, ws: null, ok: false, buf: new Uint8Array(0), tries: 0 }));
+  const conns = BROKERS.map(url => ({ url, ws: null, ok: false, buf: new Uint8Array(0), tries: 0, direct: {}, fwd: {} }));
   const refresh = () => { const v = listed && conns.some(c => c.ok); if (v !== up) { up = v; notify(); } };
   function publish(c) { if (c.ok && c.ws && c.ws.readyState === 1) try { c.ws.send(pkt(0x30, [myTopic, enc.encode(JSON.stringify({ n, p: mine }))])); } catch (e) {} }
   function publishAll() { if (!listed) return; n++; lastPub = Date.now(); conns.forEach(publish); }
   function onPacket(c, type, body) {
     if (type === 2) { if (body[1] === 0) c.ws.send(pkt(0x82, [new Uint8Array([0, 1]), str(base + '#'), new Uint8Array([0])])); else c.ws.close(); }      // CONNACK -> SUBSCRIBE
-    else if (type === 9) { c.ok = true; c.tries = 0; if (!listT) listT = Date.now(); refresh(); if (listed) { n++; publish(c); } }                        // SUBACK
+    else if (type === 9) {                                                                                                                              // SUBACK
+      c.ok = true; c.tries = 0; if (!listT) listT = Date.now(); refresh();
+      try { c.ws.send(pkt(0x30, [str(base + '!oi'), enc.encode(uid)])); } catch (e) {}      // pede a todos que se apresentem já
+      if (listed) { n++; publish(c); }
+    }
     else if (type === 3) {                                                                                                                              // PUBLISH
       const tl = body[0] << 8 | body[1], k = dec.decode(body.subarray(2, 2 + tl)).slice(base.length), pay = body.subarray(2 + tl);
       if (!k || k === uid) return;
+      if (k === '!oi') { const now = Date.now(); if (listed && dec.decode(pay) !== uid && now - lastHello > 300) { lastHello = now; publishAll(); } return; }
       if (!pay.length) { drop(k); return; }
       let m; try { m = JSON.parse(dec.decode(pay)); } catch (e) { return; }
       if (!m || typeof m.n !== 'number' || !m.p || typeof m.p !== 'object') return;
-      seen[k] = Date.now(); if (m.n <= (lastN[k] || 0)) return;          // o mesmo aviso chega pelos dois brokers: fica o mais novo
+      const now = Date.now(); seen[k] = now; if (!m.f) c.direct[k] = now;
+      if (m.n <= (lastN[k] || 0)) return;          // o mesmo aviso chega pelos dois brokers: fica o mais novo
       lastN[k] = m.n; table[k] = m.p; notify();
+      // Ponte: se alguém só alcança um dos brokers, quem alcança os dois repassa os avisos dele para o outro lado,
+      // para todos enxergarem exatamente as mesmas pessoas.
+      for (const o of conns) if (o !== c && o.ok && o.ws && o.ws.readyState === 1 && now - (o.direct[k] || 0) > 1500 && m.n > (o.fwd[k] || 0)) {
+        o.fwd[k] = m.n; try { o.ws.send(pkt(0x30, [str(base + k), enc.encode(JSON.stringify({ n: m.n, p: m.p, f: 1 }))])); } catch (e) {}
+      }
     }
   }
   function open(c) {
@@ -701,8 +755,8 @@ function mqttRoom(code) {
   setInterval(() => {
     const now = Date.now();
     // ouve a sala por 1,5 s antes de aparecer, para entrar na fila atrás de quem já estava
-    if (!listed && listT && now - listT > 1500) { listed = true; table[uid] = JSON.parse(JSON.stringify(mine)); refresh(); notify(); publishAll(); }
-    for (const k in seen) if (now - seen[k] > 5000) drop(k);
+    if (!listed && listT && now - listT > 2000) { listed = true; table[uid] = JSON.parse(JSON.stringify(mine)); refresh(); notify(); publishAll(); }
+    for (const k in seen) if (now - seen[k] > 8000) drop(k);
     if (listed && now - lastPub > 1000) publishAll();                    // batimento
   }, 250);
   setInterval(() => { for (const c of conns) if (c.ok && c.ws && c.ws.readyState === 1) try { c.ws.send(new Uint8Array([0xC0, 0])); } catch (e) {} }, 15000);
@@ -710,7 +764,7 @@ function mqttRoom(code) {
   addEventListener('pagehide', () => { for (const c of conns) if (c.ok && c.ws) try { c.ws.send(pkt(0x30, [myTopic])); } catch (e) {} });
   return {
     presence(patch) { const q = Object.assign({}, mine, patch); for (const k in q) if (q[k] === null) delete q[k]; mine = q; if (listed) { table[uid] = JSON.parse(JSON.stringify(q)); notify(); publishAll(); } return Promise.resolve(); },
-    peers: () => snap(), onPeers(h) { hs.push(h); notify(); return () => {}; }, connected: () => up
+    peers: () => snap(), onPeers(h) { hs.push(h); notify(); return () => {}; }, connected: () => up, links: () => conns.filter(c => c.ok).length + '/' + conns.length
   };
 }
 (async () => {
@@ -818,7 +872,9 @@ function update(dt) {
   simT += dt;
   if (state === 'menu') return;
   if (state === 'count') {
-    const before = Math.ceil(countT - 0.6); countT -= dt; const now = Math.ceil(countT - 0.6);
+    const before = Math.ceil(countT - 0.6);
+    if (net.racing && net.startAt) countT = (net.startAt - Date.now()) / 1000 + 0.6; else countT -= dt;
+    const now = Math.min(3, Math.ceil(countT - 0.6));
     if (now !== before || $('big').classList.contains('hidden')) { $('big').classList.remove('hidden'); $('big').textContent = now > 0 ? now : 'JÁ!'; beep(now > 0 ? 440 : 880, now > 0 ? 0.12 : 0.35); }
     if (countT <= 0.6 && state === 'count') { state = 'race'; noTiltT = 0; if (net.host && net.racing && net.r) { net.r = hostR('race'); pub({ r: net.r }); } }
     return;
@@ -833,7 +889,8 @@ function update(dt) {
       else resetRace();
     }
   }
-  if (state === 'race' || state === 'splash' && net.racing || state === 'done' && net.racing) raceT += dt;
+  if (net.racing && net.startAt) raceT = Math.max(0, (Date.now() - net.startAt) / 1000);      // cronômetro igual em todos os celulares
+  else if (state === 'race') raceT += dt;
   // direção do jogador
   // Setas/teclado: comandam a velocidade de giro.
   // Inclinação: o ângulo do celular vira o ângulo do bico do carro em relação à direção em que o carro está
@@ -967,7 +1024,7 @@ function frame(t) {
   let n = 0; while (accT >= 1 / 60 && n++ < 5) { update(1 / 60); accT -= 1 / 60; }
   netPush(); frameN++;
   if (state === 'done' && net.racing && frameN % 30 === 0) drawRank();
-  if (net.host && net.racing && net.r && frameN % 60 === 0 && String(freeCars()) !== String(net.r.fr)) { net.r = hostR(net.r.ph); pub({ r: net.r }); }
+  if (net.host && net.racing && net.r && frameN % 60 === 0) { dropLost(); if (String(freeCars()) !== String(net.r.fr)) { net.r = hostR(net.r.ph); pub({ r: net.r }); } }
   render(); music(); requestAnimationFrame(frame);
 }
 
@@ -1125,7 +1182,7 @@ function drawLobby() {
     $('start').classList.toggle('wait', hold); return;
   }
   const hostPeer = net.list.find(q => inRace(q.presence.r)) || net.list[0];
-  const head = document.createElement('b'); head.textContent = 'SALA · ' + net.list.length + ' jogadores'; L.append(head);
+  const head = document.createElement('b'); head.textContent = 'SALA · ' + net.list.length + ' jogadores' + (net.room.links ? ' · rede ' + net.room.links() : '') + ' · v' + PROTO; L.append(head);
   net.list.forEach((q, k) => {
     const row = document.createElement('div'), m = MODELS[q.presence.car], isHost = q === hostPeer, me = q.peer === net.me;
     const dot = document.createElement('i'); dot.style.background = m ? m.col[0] : '#666';
