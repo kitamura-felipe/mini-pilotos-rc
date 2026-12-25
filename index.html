@@ -525,7 +525,7 @@ function resetRace() { buildRace([0, 1, 2, 3].filter(m => m !== playerModel), [[
    Quem entrou primeiro é o anfitrião: ele dá a largada, define quem corre e simula os carros do computador.
    Cada celular simula o próprio carro e publica a posição; os outros carros são desenhados a partir do que chega.
    Tudo viaja pela "presença" da sala, que qualquer participante pode enviar. Sem sala, o jogo é de um jogador. */
-const net = { viaLink: false, t0: 0, p2p: null, link: '', room: null, me: null, list: [], host: false, hostR: null, multi: false, racing: false, ready: false,
+const net = { want: null, viaLink: false, t0: 0, p2p: null, link: '', room: null, me: null, list: [], host: false, hostR: null, multi: false, racing: false, ready: false,
               joinT: Date.now(), first: true, raceId: 0, ro: null, aiM: null, r: null, tick: 0 };
 let myName = ''; try { myName = localStorage.getItem('mprc-name') || ''; } catch (e) {}
 const cleanName = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12).toUpperCase();
@@ -553,32 +553,69 @@ function onRoom() {
     if (clash) { const free = [0, 1, 2, 3].find(m => !ps.some(q => q !== me && q.presence.car === m)); if (free != null) pickCar(free); }
   }
   if (net.host && !wasHost) {
-    if (net.racing && state !== 'menu') { for (const c of cars) if (c.cpu && c.ctrl === 'net') { c.ctrl = 'ai'; c.ai = true; } net.r = { id: net.raceId, ph: 'race', ro: net.ro, ai: net.aiM }; }
+    if (net.racing && state !== 'menu') { for (const c of cars) if (c.cpu && c.ctrl === 'net') { c.ctrl = 'ai'; c.ai = true; } net.r = hostR('race'); }
     else net.r = { id: net.raceId, ph: 'lobby' };
     pub({ r: net.r });
   }
+  if (net.host && me && net.racing && state !== 'menu') admitLate(ps.filter(q => q !== me));
+  if (net.host && me && state === 'menu' && net.ready && !net.racing) { const ot = ps.filter(q => q !== me); if (ot.filter(inLobby).slice(0, 3).every(q => q.presence.rdy)) launch(ot); }
   if (!net.host && me) {
     const r = net.hostR;
-    if (r && r.ph === 'count' && r.id !== net.raceId && state === 'menu' && net.ready && Array.isArray(r.ro) && r.ro.some(e => e[0] === net.me)) joinRace(r);
+    if (r && inRace(r) && r.id !== net.raceId && state === 'menu' && net.ready && Array.isArray(r.ro) && r.ro.some(e => e[0] === net.me)) joinRace(r);
+    else if (r && inRace(r) && r.id === net.raceId && net.racing) syncRoster(r);
     else if (r && r.ph === 'lobby' && net.racing && r.id === net.raceId) toLobby();
   }
   if (state === 'menu') drawLobby();
 }
+function freeCars() { return (net.aiM || []).filter(m => { const c = cars.find(x => x.cpu && x.model === m); return c && !c.finished; }); }
+function hostR(ph, ho) { return { id: net.raceId, ph, ro: net.ro, ai: net.aiM, fr: freeCars(), ho: ho || (net.r && net.r.ho) || {} }; }
+function toHuman(c, peer, k) { c.cpu = false; c.ai = false; c.ctrl = 'net'; c.key = peer; c.slotN = k; c.snap = null; c.name = peerName(peer, k); }
+function admitLate(others) {             // anfitrião: quem chega no meio assume o carro do computador que escolheu, de onde ele estiver
+  for (const q of others) {
+    const w = q.presence.want;
+    if (!w || w.id !== net.raceId || net.ro.length >= 4 || net.ro.some(e => e[0] === q.peer)) continue;
+    const c = cars.find(x => x.cpu && x.model === w.car); if (!c || c.finished) continue;
+    const ho = Object.assign({}, net.r && net.r.ho, { [q.peer]: { s: pack(c), t: r1(raceT) } });
+    net.ro = net.ro.concat([[q.peer, c.model]]); net.aiM = net.aiM.filter(m => m !== c.model); net.multi = true;
+    toHuman(c, q.peer, net.ro.length - 1);
+    net.r = hostR(net.r ? net.r.ph : 'race', ho); pub({ r: net.r });
+  }
+}
+function syncRoster(r) {                 // quem já está correndo: o carro do computador vira o do novo jogador
+  if (!Array.isArray(r.ro) || r.ro.length === net.ro.length) return;
+  r.ro.forEach(([peer, m], k) => { if (!cars.some(c => !c.cpu && c.key === peer)) { const c = cars.find(x => x.cpu && x.model === m); if (c) toHuman(c, peer, k); } });
+  net.ro = r.ro; net.aiM = r.ai || []; net.multi = net.ro.length > 1;
+}
+function startHostRace(others) {         // anfitrião: corre quem está pronto (até 4); o computador completa o grid
+  const used = [playerModel], ro = [[net.me, playerModel]];
+  for (const q of others) { const m = q.presence.car; if (q.presence.rdy && ro.length < 4 && [0, 1, 2, 3].includes(m) && !used.includes(m)) { ro.push([q.peer, m]); used.push(m); } }
+  net.raceId = Date.now(); net.ro = ro; net.aiM = [0, 1, 2, 3].filter(m => !used.includes(m)); net.multi = ro.length > 1; net.racing = true;
+  buildRace(net.aiM, ro);
+  net.r = hostR('count', {}); pub({ r: net.r, st: 'count' });
+}
+const inLobby = q => !q.presence.st || q.presence.st === 'menu';
+function launch(others) { $('menu').classList.add('hidden'); $('end').classList.add('hidden'); musStep = 0; startHostRace(others); showPads(true); }
 function joinRace(r) {
   net.raceId = r.id; net.ro = r.ro; net.aiM = r.ai || []; net.multi = r.ro.length > 1; net.racing = true;
   $('menu').classList.add('hidden'); $('end').classList.add('hidden');
   musStep = 0; buildRace(net.aiM, net.ro); showPads(true);
+  net.want = null; pub({ want: null });
+  if (r.ph === 'race') {                 // entrou com a corrida andando: sem contagem, e no lugar em que o carro estava
+    state = 'race'; countT = 0; noTiltT = 0; $('big').classList.add('hidden');
+    const h = r.ho && r.ho[net.me], c = player;
+    if (h && Array.isArray(h.s) && c) { const v = h.s; c.x = v[0]; c.y = v[1]; c.a = v[2]; c.vx = v[3]; c.vy = v[4]; c.hv = v[5]; c.cp = v[6]; c.ti = v[7]; c.elev = !!v[8]; raceT = +h.t || 0; }
+  }
 }
 function toLobby() {
   state = 'menu'; net.racing = false; net.multi = false; cars = []; player = null; parts = [];
   $('end').classList.add('hidden'); $('big').classList.add('hidden'); $('menu').classList.remove('hidden'); showPads(false);
-  pub({ st: 'menu', p: null, a: null }); drawLobby();
+  net.want = null; net.ready = false; pub({ st: 'menu', p: null, a: null, want: null, rdy: false }); drawLobby();   // para a próxima corrida todos confirmam de novo
 }
 function pack(c) { return [r1(c.x), r1(c.y), r2(c.a), r1(c.vx), r1(c.vy), r2(c.hv), c.cp, c.ti, c.elev ? 1 : 0, c.finished ? 1 : 0, r1(c.finT), r2(c.sink)]; }
 function netPush() {                     // ~20 vezes por segundo, só durante a corrida
   if (!net.room || !net.racing || !player || ++net.tick % 3) return;
   const q = { st: state, p: pack(player) };
-  if (net.host) q.a = cars.filter(c => c.cpu).map(pack);
+  if (net.host) { q.a = {}; for (const c of cars) if (c.cpu) q.a[c.model] = pack(c); }
   pub(q);
 }
 function netPull() {                     // lê o que os outros publicaram
@@ -589,7 +626,7 @@ function netPull() {                     // lê o que os outros publicaram
   for (const c of cars) {
     if (c.ctrl !== 'net') continue;
     let sn = null;
-    if (c.cpu) sn = hostP && hostP.presence.a ? hostP.presence.a[c.key] : null;
+    if (c.cpu) sn = hostP && hostP.presence.a ? hostP.presence.a[c.model] : null;
     else { const q = by[c.key]; if (!q) { c.gone = true; gone = true; continue; } sn = q.presence.p; }
     if (sn && sn !== c.snap) { c.snap = sn; c.snapT = performance.now(); }
   }
@@ -783,7 +820,7 @@ function update(dt) {
   if (state === 'count') {
     const before = Math.ceil(countT - 0.6); countT -= dt; const now = Math.ceil(countT - 0.6);
     if (now !== before || $('big').classList.contains('hidden')) { $('big').classList.remove('hidden'); $('big').textContent = now > 0 ? now : 'JÁ!'; beep(now > 0 ? 440 : 880, now > 0 ? 0.12 : 0.35); }
-    if (countT <= 0.6 && state === 'count') { state = 'race'; noTiltT = 0; if (net.host && net.racing && net.r) { net.r = Object.assign({}, net.r, { ph: 'race' }); pub({ r: net.r }); } }
+    if (countT <= 0.6 && state === 'count') { state = 'race'; noTiltT = 0; if (net.host && net.racing && net.r) { net.r = hostR('race'); pub({ r: net.r }); } }
     return;
   }
   if ($('big').textContent === 'JÁ!' && raceT > 0.7) $('big').classList.add('hidden');
@@ -791,7 +828,8 @@ function update(dt) {
     splashT -= dt; player.sink = Math.min(1, player.sink + dt * 2);
     if (splashT <= 0) {
       $('big').classList.add('hidden');
-      if (net.racing) { const c = player; c.x = c.gx; c.y = c.gy; c.a = c.ga; c.ti = c.gti; c.vx = c.vy = 0; c.elev = false; c.sink = 0; c.hv = 0; state = 'race'; }   // em grupo a corrida continua: só o seu carro volta à largada
+      if (net.racing && !net.multi && net.host) startHostRace([]);
+      else if (net.racing) { const c = player; c.x = c.gx; c.y = c.gy; c.a = c.ga; c.ti = c.gti; c.vx = c.vy = 0; c.elev = false; c.sink = 0; c.hv = 0; state = 'race'; }   // em grupo a corrida continua: só o seu carro volta à largada
       else resetRace();
     }
   }
@@ -844,7 +882,7 @@ function drawRank() {
   $('endSub').textContent = 'Você terminou em ' + pos + 'º lugar · ' + fmt(player.finT);
   $('rank').innerHTML = '';
   order.forEach((c, k) => { const li = document.createElement('li'); if (c === player) li.className = 'me'; const a = document.createElement('span'), b = document.createElement('span'); a.textContent = (k + 1) + 'º  ' + c.name + (c === player && c.name !== 'VOCÊ' ? ' (você)' : ''); b.textContent = c.finished ? fmt(c.finT) : 'correndo…'; li.append(a, b); $('rank').append(li); });
-  $('again').textContent = net.racing ? (net.host ? 'VOLTAR À SALA (TODOS)' : 'VOLTAR À SALA') : 'CORRER DE NOVO';
+  $('again').textContent = net.racing && net.multi ? (net.host ? 'VOLTAR À SALA (TODOS)' : 'VOLTAR À SALA') : 'CORRER DE NOVO';
 }
 function finish() {
   state = 'done'; drawRank();
@@ -927,7 +965,9 @@ function frame(t) {
   const dt = Math.min(0.1, (t - last) / 1000 || 0); last = t; accT += dt;
   netPull();
   let n = 0; while (accT >= 1 / 60 && n++ < 5) { update(1 / 60); accT -= 1 / 60; }
-  netPush(); if (state === 'done' && net.racing && (frameN++ % 30) === 0) drawRank();
+  netPush(); frameN++;
+  if (state === 'done' && net.racing && frameN % 30 === 0) drawRank();
+  if (net.host && net.racing && net.r && frameN % 60 === 0 && String(freeCars()) !== String(net.r.fr)) { net.r = hostR(net.r.ph); pub({ r: net.r }); }
   render(); music(); requestAnimationFrame(frame);
 }
 
@@ -1071,7 +1111,9 @@ function invite() {
 }
 function drawLobby() {
   const others = net.list.filter(q => q.peer !== net.me), on = !!net.room && !!net.me && others.length > 0, L = $('lobby');
-  [...$('cars').children].forEach((x, k) => x.classList.toggle('taken', on && others.some(q => q.presence.car === k)));
+  const live = on && !net.host && !net.racing && inRace(net.hostR), fr = live ? (net.hostR.fr || []) : null;   // corrida andando: só os carros do computador estão livres
+  if (live && fr.length && !fr.includes(playerModel) && !net.want) pickCar(fr[0]);
+  [...$('cars').children].forEach((x, k) => x.classList.toggle('taken', live ? !fr.includes(k) : on && others.some(q => q.presence.car === k)));
   L.classList.toggle('hidden', !on && !net.p2p); L.textContent = '';
   if (net.p2p) {
     const up = !!net.room && net.room.connected(), bt = document.createElement('button');
@@ -1087,12 +1129,12 @@ function drawLobby() {
   net.list.forEach((q, k) => {
     const row = document.createElement('div'), m = MODELS[q.presence.car], isHost = q === hostPeer, me = q.peer === net.me;
     const dot = document.createElement('i'); dot.style.background = m ? m.col[0] : '#666';
-    const st = isHost ? 'anfitrião' : q.presence.st && q.presence.st !== 'menu' ? 'correndo' : (me ? net.ready : q.presence.rdy) ? 'pronto' : 'escolhendo';
+    const st = (isHost ? 'anfitrião · ' : '') + (q.presence.st && q.presence.st !== 'menu' ? 'correndo' : (me ? net.ready : q.presence.rdy) ? 'pronto' : 'escolhendo');
     row.append(dot, (cleanName(me ? myName : q.presence.nm) || 'J' + (k + 1)) + (me ? ' (você)' : '') + ' · ' + (m ? m.name : '?') + ' · ' + st); if (me) row.className = 'me'; L.append(row);
   });
-  const busy = inRace(net.hostR), nReady = 1 + others.filter(q => q.presence.rdy).length;
-  $('start').textContent = net.host ? 'LARGAR! (' + Math.min(4, nReady) + ')' : !net.ready ? 'ESTOU PRONTO' : busy ? 'CORRIDA EM ANDAMENTO…' : 'AGUARDANDO O ANFITRIÃO…';
-  $('start').classList.toggle('wait', !net.host && net.ready);
+  const lob = others.filter(inLobby).slice(0, 3), nReady = (net.ready ? 1 : 0) + lob.filter(q => q.presence.rdy).length, wait = 'AGUARDANDO TODOS (' + nReady + '/' + (lob.length + 1) + ')…';
+  $('start').textContent = net.host ? (net.ready ? wait : 'LARGAR!') : live ? (net.want ? 'ENTRANDO NA CORRIDA…' : fr.length ? 'ENTRAR NA CORRIDA' : 'CORRIDA CHEIA · AGUARDE') : !net.ready ? 'ESTOU PRONTO' : wait;
+  $('start').classList.toggle('wait', live ? !!net.want || !fr.length : net.ready);
 }
 function setMode(m) { steerMode = m; $('mTilt').classList.toggle('sel', m === 'tilt'); $('mBtn').classList.toggle('sel', m === 'btn'); }
 $('mTilt').onclick = () => setMode('tilt'); $('mBtn').onclick = () => setMode('btn');
@@ -1108,18 +1150,21 @@ function go() {
   try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
   if (steerMode === 'tilt' && tiltBlocked) document.body.classList.add('btnsteer');
   const others = net.room && net.me ? net.list.filter(q => q.peer !== net.me) : [];
-  if (others.length && !net.host) {      // convidado: avisa que está pronto e espera o anfitrião largar
-    net.ready = true; pub({ rdy: true }); drawLobby(); onRoom(); return;
+  if (others.length && !net.host) {      // convidado
+    const r = net.hostR;
+    if (inRace(r)) {                     // corrida andando: pede para assumir um carro do computador
+      if (!(r.fr || []).includes(playerModel)) { toast('Esse carro não está livre nesta corrida.', 2500); return; }
+      net.ready = true; net.want = { id: r.id, car: playerModel }; pub({ rdy: true, want: net.want, car: playerModel });
+    } else { net.ready = true; pub({ rdy: true }); }   // sala parada: avisa que está pronto e espera a largada
+    drawLobby(); onRoom(); return;
+  }
+  if (net.room && net.me && net.host) {  // anfitrião: a largada só sai quando todos na sala estiverem prontos
+    net.ready = true; pub({ rdy: true });
+    if (others.filter(inLobby).slice(0, 3).some(q => !q.presence.rdy)) { drawLobby(); return; }
+    launch(others); return;              // sempre uma corrida de sala, para quem chegar depois poder entrar
   }
   $('menu').classList.add('hidden'); $('end').classList.add('hidden'); musStep = 0;
-  if (others.length) {                   // anfitrião: corre quem está pronto (até 4); o computador completa o grid
-    const used = [playerModel], ro = [[net.me, playerModel]];
-    for (const q of others) { const m = q.presence.car; if (q.presence.rdy && ro.length < 4 && [0, 1, 2, 3].includes(m) && !used.includes(m)) { ro.push([q.peer, m]); used.push(m); } }
-    net.raceId = Date.now(); net.ro = ro; net.aiM = [0, 1, 2, 3].filter(m => !used.includes(m)); net.multi = ro.length > 1; net.racing = true;
-    net.r = { id: net.raceId, ph: 'count', ro, ai: net.aiM }; pub({ r: net.r, st: 'count' });
-    buildRace(net.aiM, ro);
-  } else { net.multi = false; net.racing = false; resetRace(); }
-  showPads(true);
+  net.multi = false; net.racing = false; resetRace(); showPads(true);
 }
 $('nick').value = myName;
 $('nick').addEventListener('input', () => { myName = cleanName($('nick').value); try { localStorage.setItem('mprc-name', myName); } catch (e) {} pub({ nm: myName }); if (state === 'menu') drawLobby(); });
@@ -1127,6 +1172,7 @@ $('nick').addEventListener('keydown', e => { if (e.key === 'Enter') $('nick').bl
 $('start').onclick = go;
 $('again').onclick = () => {
   if (!net.racing) { go(); return; }
+  if (net.host && !net.multi) { $('end').classList.add('hidden'); musStep = 0; startHostRace(net.list.filter(q => q.peer !== net.me)); showPads(true); return; }
   if (net.host) { net.r = { id: net.raceId, ph: 'lobby' }; pub({ r: net.r }); }   // o anfitrião leva todo mundo de volta à sala
   toLobby();
 };
